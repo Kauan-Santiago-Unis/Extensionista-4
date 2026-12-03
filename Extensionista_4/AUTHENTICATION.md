@@ -43,28 +43,27 @@ Essa variável é necessária apenas para o login Windows. O Android continua us
 
 ## 2. Configurar a API sem commitar segredo
 
-Na pasta `src/Aplicativo.Api`, use User Secrets durante o desenvolvimento:
+Na pasta que contém `Extensionista_4.slnx`, use os comandos abaixo. O projeto da API já tem um `UserSecretsId`.
 
 ```powershell
-dotnet user-secrets init
-dotnet user-secrets set "Google:AllowedClientIds:0" "SEU_CLIENT_ID_WEB.apps.googleusercontent.com"
-dotnet user-secrets set "Google:AllowedClientIds:1" "SEU_CLIENT_ID_DESKTOP.apps.googleusercontent.com"
-dotnet user-secrets set "Google:AllowedClientIds:2" "SEU_CLIENT_ID_IOS.apps.googleusercontent.com"
-dotnet user-secrets set "Jwt:Key" "uma-chave-local-com-no-minimo-32-caracteres-e-fora-do-git"
-dotnet user-secrets set "Bootstrap:AdminEmail" "seu-email-google-de-administrador"
-dotnet user-secrets set "ConnectionStrings:DefaultConnection" "SUA_CONNECTION_STRING_DO_SQL_SERVER"
+dotnet user-secrets set "Google:AllowedClientIds:0" "SEU_CLIENT_ID_WEB.apps.googleusercontent.com" --project ".\src\Aplicativo.Api\Aplicativo.Api.csproj"
+dotnet user-secrets set "Google:AllowedClientIds:1" "SEU_CLIENT_ID_DESKTOP.apps.googleusercontent.com" --project ".\src\Aplicativo.Api\Aplicativo.Api.csproj"
+dotnet user-secrets set "Jwt:Key" "SUA_CHAVE_LOCAL_COM_PELO_MENOS_32_BYTES" --project ".\src\Aplicativo.Api\Aplicativo.Api.csproj"
+dotnet user-secrets set "Bootstrap:AdminEmail" "seu-email-google-de-administrador" --project ".\src\Aplicativo.Api\Aplicativo.Api.csproj"
+dotnet user-secrets set "ConnectionStrings:DefaultConnection" "SUA_CONNECTION_STRING_DO_SQL_SERVER" --project ".\src\Aplicativo.Api\Aplicativo.Api.csproj"
 ```
 
-O `appsettings.json` contém apenas placeholders para documentar a estrutura. Em produção, injete a chave por Secret Manager, variável de ambiente ou serviço de secrets.
+Use uma chave JWT aleatória com pelo menos 32 bytes em UTF-8. Na hospedagem, injete a chave e a conexão com o SQL Server pelo gerenciador de segredos ou pelas variáveis `Jwt__Key` e `ConnectionStrings__DefaultConnection`. Configure audiências adicionais apenas para as plataformas em uso.
 
-## 3. Executar localmente pelo perfil FullStack
+## 3. Executar localmente no Visual Studio
+
+Abra `Extensionista_4.slnx` e selecione `FullStack - Android` ou `FullStack - Windows`. Ambos iniciam a API com IIS Express. Use `Windows Machine` para Windows e escolha um emulador ou dispositivo disponível para Android. Confirme a configuração da API pela inicialização e pela abertura do Scalar.
+
+Para compilar somente o projeto Android pelo terminal, execute na pasta da solução.
 
 ```powershell
-dotnet user-secrets list --project .\src\Aplicativo.Api\Aplicativo.Api.csproj
-dotnet build ..\Extensionista_4.slnx -f net10.0-android
+dotnet build ".\src\Aplicativo.Mobile\Aplicativo.Mobile.csproj" -f net10.0-android
 ```
-
-No Visual Studio, selecione o perfil de inicialização `FullStack` e execute. Para testar o Windows, configure `Aplicativo.Api` como `IIS Express` e `Aplicativo.Mobile` como `Windows Machine`. Para testar o Android, use o emulador Android.
 
 Antes do teste Windows, confirme que a variável existe sem exibir o segredo:
 
@@ -128,7 +127,7 @@ Authorization: Bearer JWT_DA_APLICACAO
 
 O endpoint consulta o usuário real no SQL Server e retorna `status`, `group` e `modules`. O usuário recém-criado fica como `AguardandoAprovacao`, exceto o e-mail configurado em `Bootstrap:AdminEmail`, que pode receber o grupo administrativo no primeiro login.
 
-Usuários `Inativo` recebem HTTP 403 e não recebem um novo JWT. A aprovação e a atribuição de grupo são operações separadas e ficam disponíveis para a administração pela API.
+Usuários `Inativo` recebem HTTP 403 e não recebem um novo JWT. Uma conta com o módulo `ADMINISTRACAO` pode aprovar usuários e atribuir grupos pelo app. Consulte [Autorização e RBAC](AUTHORIZATION.md#administração-no-aplicativo).
 
 ## 5. Checklist de evidência para a apresentação
 
