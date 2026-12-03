@@ -1,9 +1,11 @@
+using Aplicativo.Api.Application.Services;
 using Aplicativo.Api.Authorization;
 using Aplicativo.Api.Data.Context;
 using Aplicativo.Api.Options;
 using Aplicativo.Api.Services;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Scalar.AspNetCore;
@@ -18,8 +20,26 @@ builder.Services.Configure<GoogleOptions>(builder.Configuration.GetSection(Googl
 builder.Services.Configure<JwtOptions>(builder.Configuration.GetSection(JwtOptions.SectionName));
 builder.Services.Configure<BootstrapOptions>(builder.Configuration.GetSection(BootstrapOptions.SectionName));
 
-var connectionString = builder.Configuration.GetConnectionString("DefaultConnection")
-    ?? throw new InvalidOperationException("ConnectionStrings:DefaultConnection não foi configurada.");
+var connectionString = builder.Configuration.GetConnectionString("DefaultConnection");
+if (string.IsNullOrWhiteSpace(connectionString))
+{
+    throw new InvalidOperationException(
+        "Configure ConnectionStrings:DefaultConnection nos User Secrets ou em ConnectionStrings__DefaultConnection no ambiente da API.");
+}
+
+SqlConnectionStringBuilder sqlConnection;
+try
+{
+    sqlConnection = new SqlConnectionStringBuilder(connectionString);
+}
+catch (ArgumentException)
+{
+    throw new InvalidOperationException(
+        "ConnectionStrings:DefaultConnection deve conter uma string SQL Server válida, começando diretamente pelas opções de conexão.");
+}
+
+if (string.IsNullOrWhiteSpace(sqlConnection.DataSource) || string.IsNullOrWhiteSpace(sqlConnection.InitialCatalog))
+    throw new InvalidOperationException("Informe o servidor e o banco de dados em ConnectionStrings:DefaultConnection.");
 builder.Services.AddDbContext<LogTrackDbContext>(options => options.UseSqlServer(connectionString));
 
 var jwtOptions = builder.Configuration.GetSection(JwtOptions.SectionName).Get<JwtOptions>()
@@ -50,6 +70,15 @@ builder.Services.AddSingleton<GoogleTokenService>();
 builder.Services.AddSingleton<JwtTokenService>();
 builder.Services.AddScoped<AuthorizationBootstrapService>();
 builder.Services.AddScoped<UserAuthorizationService>();
+builder.Services.AddScoped<CategoriaService>();
+builder.Services.AddScoped<FormaPagamentoService>();
+builder.Services.AddScoped<MovimentacaoService>();
+builder.Services.AddScoped<DividaService>();
+builder.Services.AddScoped<VeiculoService>();
+builder.Services.AddScoped<ManutencaoService>();
+builder.Services.AddScoped<RotaService>();
+builder.Services.AddScoped<ViagemService>();
+builder.Services.AddScoped<AbastecimentoService>();
 // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
 builder.Services.AddOpenApi();
 

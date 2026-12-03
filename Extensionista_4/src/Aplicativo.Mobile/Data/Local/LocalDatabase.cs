@@ -32,7 +32,11 @@ public sealed class LocalDatabase(string databasePath)
         var db = await GetConnectionAsync();
         return (await db.FindAsync<LocalSnapshot>(scope))?.Payload;
     }
-    public async Task SaveAsync(string payload, PendingSyncOperation? operation = null, string scope = "demo")
+    public Task SaveAsync(string payload, PendingSyncOperation? operation = null, string scope = "demo") =>
+        SaveSnapshotAsync(payload, operation is null ? [] : [operation], scope);
+
+    internal async Task SaveSnapshotAsync(string payload, IReadOnlyList<PendingSyncOperation> operations,
+        string scope, bool replaceByKind = false)
     {
         try
         {
@@ -40,9 +44,11 @@ public sealed class LocalDatabase(string databasePath)
             await db.RunInTransactionAsync(tx =>
             {
                 tx.InsertOrReplace(new LocalSnapshot { Scope = scope, Payload = payload, UpdatedAtUtc = DateTime.UtcNow });
-                if (operation is not null)
+                foreach (var operation in operations)
                 {
                     if (operation.Scope != scope) throw new InvalidOperationException("Escopo da operação não confere.");
+                    if (replaceByKind)
+                        tx.Execute("DELETE FROM PendingSyncOperations WHERE Scope = ? AND Kind = ?", scope, operation.Kind);
                     tx.Insert(operation); // Duplicate operation IDs roll back the snapshot as well.
                 }
             });

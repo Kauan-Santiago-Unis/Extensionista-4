@@ -1,6 +1,8 @@
 using Aplicativo.Api.Authorization;
 using Aplicativo.Api.Data.Context;
 using Aplicativo.Api.Services;
+using Aplicativo.Core.Application.Command;
+using Aplicativo.Core.Application.DTO;
 using Aplicativo.Core.Models;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -58,7 +60,8 @@ public sealed class AuthorizationController(
         [FromBody] SaveGroupRequest request,
         CancellationToken cancellationToken)
     {
-        var group = await db.GruposUsuario.FindAsync([id], cancellationToken);
+        var group = await db.GruposUsuario.Include(x => x.GrupoUsuarioModulos).ThenInclude(x => x.Modulo)
+            .SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
         if (group is null)
             return NotFound();
         if (string.IsNullOrWhiteSpace(request.Name))
@@ -72,12 +75,7 @@ public sealed class AuthorizationController(
         group.AtualizadoEmUtc = DateTime.UtcNow;
         await db.SaveChangesAsync(cancellationToken);
 
-        return Ok(new GroupDetailsResponse(
-            group.Id,
-            group.Nome,
-            group.Descricao,
-            group.Ativo,
-            []));
+        return Ok(ToResponse(group));
     }
 
     [HttpPut("groups/{id:int}/modules")]
@@ -100,8 +98,9 @@ public sealed class AuthorizationController(
         if (existingModuleIds.Length != moduleIds.Length)
             return BadRequest(new { message = "Um ou mais módulos informados não existem." });
 
-        db.GruposUsuarioModulos.RemoveRange(group.GrupoUsuarioModulos);
-        foreach (var moduleId in existingModuleIds)
+        var previousIds = group.GrupoUsuarioModulos.Select(x => x.ModuloId).ToHashSet();
+        db.GruposUsuarioModulos.RemoveRange(group.GrupoUsuarioModulos.Where(x => !moduleIds.Contains(x.ModuloId)));
+        foreach (var moduleId in existingModuleIds.Where(x => !previousIds.Contains(x)))
         {
             db.GruposUsuarioModulos.Add(new GrupoUsuarioModulo
             {
@@ -209,7 +208,7 @@ public sealed class AuthorizationController(
             .SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
         if (user is null)
             return NotFound();
-        if (!Enum.TryParse<StatusUsuario>(request.Status, true, out var status))
+        if (!Enum.TryParse<StatusUsuario>(request.Status, true, out var status) || !Enum.IsDefined(status))
             return BadRequest(new { message = "StatusUsuario inválido." });
 
         GrupoUsuario? group = null;
@@ -244,11 +243,3 @@ public sealed class AuthorizationController(
             .OrderBy(x => x.Code)
             .ToArray());
 }
-
-public sealed record SaveGroupRequest(string Name, string? Description, bool Active = true);
-public sealed record SetGroupModulesRequest(IReadOnlyCollection<int> ModuleIds);
-public sealed record SaveModuleRequest(string Code, string Name, string? Description, bool Active = true);
-public sealed record UpdateUserAccessRequest(string Status, int? GroupId);
-public sealed record GroupDetailsResponse(int Id, string Name, string? Description, bool Active, IReadOnlyList<ModuleAdminResponse> Modules);
-public sealed record ModuleAdminResponse(int Id, string Code, string Name, string? Description, bool Active);
-public sealed record AuthorizationUserResponse(Guid Id, string Email, string Name, string Status, GroupResponse? Group);

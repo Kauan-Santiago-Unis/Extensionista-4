@@ -1,4 +1,5 @@
 using Aplicativo.Api.Data.Context;
+using Aplicativo.Core.Models;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.Options;
@@ -10,6 +11,17 @@ namespace Aplicativo.Api.Authorization;
 public static class ModuleAuthorization
 {
     public const string PolicyPrefix = "Modulo:";
+
+    internal static Guid? ObterUsuarioId(ClaimsPrincipal user)
+    {
+        var subject = user.FindFirstValue(ClaimTypes.NameIdentifier) ?? user.FindFirstValue("sub");
+        return Guid.TryParse(subject, out var id) ? id : null;
+    }
+
+    internal static IQueryable<Usuario> UsuariosComModulo(LogTrackDbContext db, string codigo) =>
+        db.Usuarios
+            .Where(x => x.Status == StatusUsuario.Ativo && x.GrupoUsuario != null && x.GrupoUsuario.Ativo)
+            .Where(x => x.GrupoUsuario!.GrupoUsuarioModulos.Any(m => m.Modulo.Ativo && m.Modulo.Codigo == codigo));
 }
 
 [AttributeUsage(AttributeTargets.Class | AttributeTargets.Method, AllowMultiple = true, Inherited = true)]
@@ -56,17 +68,12 @@ public sealed class ModuleAuthorizationHandler(LogTrackDbContext db)
         if (context.User.Identity?.IsAuthenticated != true)
             return;
 
-        var subject = context.User.FindFirstValue(ClaimTypes.NameIdentifier)
-            ?? context.User.FindFirstValue("sub");
-        if (!Guid.TryParse(subject, out var userId))
+        var userId = ModuleAuthorization.ObterUsuarioId(context.User);
+        if (!userId.HasValue)
             return;
 
-        var allowed = await db.Usuarios
-            .AsNoTracking()
-            .Where(x => x.Id == userId && x.Status == Aplicativo.Core.Models.StatusUsuario.Ativo)
-            .Where(x => x.GrupoUsuario != null && x.GrupoUsuario.Ativo)
-            .SelectMany(x => x.GrupoUsuario!.GrupoUsuarioModulos)
-            .AnyAsync(x => x.Modulo.Ativo && x.Modulo.Codigo == requirement.ModuleCode);
+        var allowed = await ModuleAuthorization.UsuariosComModulo(db, requirement.ModuleCode)
+            .AnyAsync(x => x.Id == userId.Value);
 
         if (allowed)
             context.Succeed(requirement);

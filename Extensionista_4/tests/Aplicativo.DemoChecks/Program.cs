@@ -82,6 +82,62 @@ Check(retry.Attempts == 1 && retry.NextAttemptUtc > DateTime.UtcNow, "Failed syn
 retry.NextAttemptUtc = DateTime.UtcNow.AddSeconds(-1); await connection.UpdateAsync(retry);
 await worker.DrainAsync(op.Scope, (_, _) => Task.FromResult(true));
 Check((await db.PendingAsync(op.Scope)).Count == 0, "Only acknowledged operations removed");
+var firstAccountId = Guid.NewGuid();
+var secondAccountId = Guid.NewGuid();
+var firstAccount = FleetStore.ForAccount(db, firstAccountId);
+await firstAccount.LoadAsync();
+Check(firstAccount.Data.Categories.Count == 0 && firstAccount.Data.PaymentMethods.Count == 0 &&
+      firstAccount.Data.Users.Count == 0 && firstAccount.Data.Vehicles.Count == 0 &&
+      firstAccount.Data.Transactions.Count == 0 && firstAccount.Data.LocalOperations.Count == 0,
+    "Authenticated account starts without demonstration data");
+
+var accountCategory = new FinancialCategory(Guid.NewGuid(), "Categoria da primeira conta", "Saída");
+await firstAccount.CommitAsync(d => d.Categories.Add(accountCategory), "category");
+var secondAccount = FleetStore.ForAccount(db, secondAccountId);
+await secondAccount.LoadAsync();
+Check(secondAccount.Data.Categories.Count == 0 && secondAccount.Data.LocalOperations.Count == 0,
+    "A second account starts with an independent workspace");
+await secondAccount.CommitAsync(d => d.PaymentMethods.Add("Pagamento da segunda conta"), "payment");
+
+var reopenedAccount = FleetStore.ForAccount(new LocalDatabase(db.DatabasePath), firstAccountId);
+await reopenedAccount.LoadAsync();
+Check(reopenedAccount.Data.Categories.Single().Id == accountCategory.Id &&
+      reopenedAccount.Data.PaymentMethods.Count == 0 && reopenedAccount.Data.LocalOperations.Count == 1,
+    "Reopening an account restores only its own changes");
+
+var firstQueue = await db.PendingAsync($"user:{firstAccountId:D}");
+var secondQueue = await db.PendingAsync($"user:{secondAccountId:D}");
+Check(firstQueue.Single().Kind == "category" && secondQueue.Single().Kind == "payment" &&
+      (await db.PendingAsync("demo")).Count == pendingRows.Count && await db.ReadAsync("demo") == snapshot,
+    "Account operations and snapshots stay isolated from other accounts and the preserved demo");
+
+Check(firstAccount.ReceiptDirectory != secondAccount.ReceiptDirectory &&
+      firstAccount.ReceiptDirectory != store.ReceiptDirectory,
+    "Receipt directories are separated for authenticated accounts");
+
+var invalidAccountId = Guid.NewGuid();
+await db.SaveAsync("{invalid", scope: $"user:{invalidAccountId:D}");
+try
+{
+    await FleetStore.ForAccount(db, invalidAccountId).LoadAsync();
+    throw new Exception("Expected corrupt account rejection");
+}
+catch (IOException)
+{
+    Check(await db.ReadAsync($"user:{invalidAccountId:D}") == "{invalid",
+        "Invalid account data is preserved without loading the demo");
+}
+
+await CatalogChecks.RunAsync(Check);
+await DebtSyncChecks.RunAsync(Check);
+await MovementSyncChecks.RunAsync(Check);
+await VehicleSyncChecks.RunAsync(Check);
+await MaintenanceSyncChecks.RunAsync(Check);
+await RouteSyncChecks.RunAsync(Check);
+await TripSyncChecks.RunAsync(Check);
+await FuelSyncChecks.RunAsync(Check);
+await DashboardChecks.RunAsync(Check);
+await AdministrationChecks.RunAsync(Check);
 Console.WriteLine($"{checks} checks passed.");
 
 internal static class FileSystem

@@ -5,7 +5,7 @@ namespace Aplicativo.Mobile
         public AppShell(GoogleAuthService authService)
         {
             InitializeComponent();
-            MainPageContent.Content = new FleetPage(authService, new Aplicativo.Mobile.Services.DemoStore());
+            MainPageContent.Content = new FleetPage(authService, new Aplicativo.Mobile.Data.Local.LocalDatabase(Path.Combine(FileSystem.AppDataDirectory, "logtrack.db3")));
         }
     }
 }

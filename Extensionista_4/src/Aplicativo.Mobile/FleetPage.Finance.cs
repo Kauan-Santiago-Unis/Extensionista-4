@@ -1,6 +1,7 @@
 using System.Text;
+using Aplicativo.Core.Common.Validation;
 using Aplicativo.Core.Models;
-using Aplicativo.Mobile.Services;
+using Aplicativo.Mobile.Data.Local;
 using static Aplicativo.Mobile.Views.Ui;
 namespace Aplicativo.Mobile;
 
@@ -8,8 +9,12 @@ public partial class FleetPage
 {
     private void Finance()
     {
-        Header("Financeiro", () => OpenForm("transaction"));
-        body.Add(Filters(["Categorias", "Pagamentos", "Dívidas"], "", value => Go(value == "Categorias" ? 8 : value == "Pagamentos" ? 9 : 10)));
+        Header("Financeiro", Can("finance") ? () => OpenForm("transaction") : null);
+        var entries = new[] { (Name: "Categorias", Tab: 8), (Name: "Pagamentos", Tab: 9), (Name: "Dívidas", Tab: 10) }
+            .Where(x => TabAllowed(x.Tab)).ToArray();
+        body.Add(Filters(entries.Select(x => x.Name).ToArray(), "", value => Go(entries.Single(x => x.Name == value).Tab)));
+        if (!Can("finance"))
+            return;
         body.Add(Row(Button("‹ Mês anterior", () => { month = month.AddMonths(-1); Render(); }, true), Button("Próximo mês ›", () => { month = month.AddMonths(1); Render(); }, true)));
         body.Add(Text(month.ToString("MMMM yyyy", Br), 17, Blue, true));
         var records = store.Ledger.Where(x => x.ReferenceDate >= month && x.ReferenceDate < month.AddMonths(1)).OrderByDescending(x => x.ReferenceDate).ToList();
@@ -24,37 +29,156 @@ public partial class FleetPage
         foreach (var x in records)
         {
             var content = Stack(Row(Text(x.Description, 14, bold: true), Badge(x.Status)), Text($"{x.Category} • {x.PaymentMethod}", 12, Muted), Row(Text(Date(x.ReferenceDate), 12), Text(Money(x.Amount), 15, x.Amount > 0 ? Green : Red, true)));
-            if (x.Source == "Manual") content.Add(Button("Editar movimentação", () => OpenForm("transaction", x), true));
-            if (x.Status == "Pendente") content.Add(Button("Registrar pagamento/recebimento hoje", async () => await Mutate("finance", d =>
+            if (x.Source is FleetStore.MovementSource or "Manual")
+                content.Add(Button("Editar movimentação", () => OpenForm("transaction", x), true));
+            var managedMaintenance = x.Source == "Manutenção" &&
+                store.Data.Maintenances.Any(m => m.Id == x.Id && m.VehicleId.HasValue);
+            if (x.Status == "Pendente" && (!managedMaintenance || Can("maintenance")))
+                content.Add(Button("Registrar pagamento/recebimento hoje", async () => await SettleAsync(x), true));
+            if (managedMaintenance) AddMaintenanceSyncStatus(content, x.Id);
+            if (FleetStore.IsApiMovement(x))
             {
-                if (x.Source == "Manutenção") { var m = d.Maintenances.Single(m => m.Id == x.Id); d.Maintenances[d.Maintenances.IndexOf(m)] = m with { PaymentStatus = "Pago/Recebido", PaidAt = DateTime.Today }; }
-                else { var tx = d.Transactions.Single(t => t.Id == x.Id); d.Transactions[d.Transactions.IndexOf(tx)] = tx with { Status = "Pago/Recebido", PaidAt = DateTime.Today, UpdatedAt = DateTime.UtcNow }; }
-            }, "payment"), true));
+                AddSyncStatus(content, FleetStore.MovementPrefix + x.Id);
+                AddSyncStatus(content, FleetStore.SettlementKey(x.Id, x.DebtId, store.InstallmentNumber(x)));
+            }
+            else if (!store.IsDemo && x.Source == "Manual")
+                content.Add(Text("Somente neste dispositivo", 12, Muted));
             if (x.ReceiptPath is not null) content.Add(Button("Ver comprovante", async () => { try { await Launcher.Default.OpenAsync(new OpenFileRequest("Comprovante", new ReadOnlyFile(x.ReceiptPath))); } catch (Exception) { await DisplayAlertAsync("Comprovante", "Não foi possível abrir a imagem local.", "OK"); } }, true));
             body.Add(Card(content));
         }
         if (records.Count == 0) body.Add(Empty("Sem movimentações neste mês."));
     }
+
+    private async Task SettleAsync(Transaction item)
+    {
+        if (item.Source == "Manutenção" && store.Data.Maintenances.Any(x => x.Id == item.Id && x.VehicleId.HasValue))
+        {
+            await PayMaintenanceAsync(item.Id);
+            return;
+        }
+        if (!FleetStore.IsApiMovement(item))
+        {
+            await Mutate("finance", data =>
+            {
+                if (item.Source == "Manutenção")
+                {
+                    var index = data.Maintenances.FindIndex(x => x.Id == item.Id);
+                    data.Maintenances[index] = data.Maintenances[index] with { PaymentStatus = "Pago/Recebido", PaidAt = DateTime.Today };
+                }
+                else
+                {
+                    var index = data.Transactions.FindIndex(x => x.Id == item.Id);
+                    data.Transactions[index] = data.Transactions[index] with { Status = "Pago/Recebido", PaidAt = DateTime.Today, UpdatedAt = DateTime.UtcNow };
+                }
+            }, "payment");
+            return;
+        }
+
+        await UpdateCatalogStatusAsync("finance",
+            () => store.QueueSettlementAsync(item, ValidacaoFinanceira.DataLocal(DateTime.UtcNow)));
+    }
     private async Task Export(List<Transaction> rows)
     {
         if (!Can("finance")) return;
-        try { var path = Path.Combine(FileSystem.CacheDirectory, $"movimentacoes-{month:yyyy-MM}.csv"); await File.WriteAllTextAsync(path, DemoStore.Csv(rows), new UTF8Encoding(true)); await Share.Default.RequestAsync(new ShareFileRequest { Title = "Relatório financeiro", File = new ShareFile(path, "text/csv") }); }
+        try { var path = Path.Combine(FileSystem.CacheDirectory, $"movimentacoes-{month:yyyy-MM}.csv"); await File.WriteAllTextAsync(path, FleetStore.Csv(rows), new UTF8Encoding(true)); await Share.Default.RequestAsync(new ShareFileRequest { Title = "Relatório financeiro", File = new ShareFile(path, "text/csv") }); }
         catch (Exception) { await DisplayAlertAsync("Exportação", "Não foi possível gerar ou compartilhar o arquivo.", "OK"); }
     }
     private void Categories()
     {
         Header("Categorias", () => OpenForm("category")); body.Add(Button("Voltar ao financeiro", () => Go(4), true));
         foreach (var c in store.Data.Categories)
-            body.Add(Card(Stack(Row(Text(c.Title, 16, bold: true), Badge(c.Active ? "Ativo" : "Inativo")), Text(c.Type, 12, Muted), Button("Editar", () => OpenForm("category", c), true), Button(c.Active ? "Desativar" : "Reativar", async () => await Mutate("finance", d => { var index = d.Categories.FindIndex(x => x.Id == c.Id); d.Categories[index] = d.Categories[index] with { Active = !c.Active }; }, "category-status"), true))));
+        {
+            var card = Stack(Row(Text(c.Title, 16, bold: true), Badge(c.Active ? "Ativo" : "Inativo")),
+                Text(c.Type, 12, Muted), Button("Editar", () => OpenForm("category", c), true),
+                Button(c.Active ? "Desativar" : "Reativar", async () =>
+                {
+                    if (store.IsDemo)
+                        await Mutate("category", data =>
+                        {
+                            var index = data.Categories.FindIndex(x => x.Id == c.Id);
+                            data.Categories[index] = data.Categories[index] with { Active = !c.Active };
+                        }, "category-status");
+                    else
+                        await UpdateCatalogStatusAsync("category", () => store.SaveCategoryAsync(c with { Active = !c.Active }, create: false));
+                }, true));
+            AddSyncStatus(card, FleetStore.CategoryPrefix + c.Id);
+            body.Add(Card(card));
+        }
+        if (store.Data.Categories.Count == 0)
+            body.Add(Empty("Nenhuma categoria no dispositivo."));
     }
+
     private void Payments()
     {
-        Header("Formas de pagamento", () => OpenForm("payment")); body.Add(Button("Voltar ao financeiro", () => Go(4), true)); foreach (var p in store.Data.PaymentMethods) body.Add(Card(Text(p, 15)));
+        Header("Formas de pagamento", () => OpenForm("payment"));
+        body.Add(Button("Voltar ao financeiro", () => Go(4), true));
+        if (store.IsDemo)
+        {
+            foreach (var name in store.Data.PaymentMethods) body.Add(Card(Text(name, 15)));
+            return;
+        }
+
+        foreach (var payment in store.PaymentCatalog)
+        {
+            var card = Stack(Row(Text(payment.Nome, 16, bold: true), Badge(payment.Ativo ? "Ativo" : "Inativo")),
+                Button("Editar", () => OpenForm("payment", payment), true),
+                Button(payment.Ativo ? "Desativar" : "Reativar", async () =>
+                    await UpdateCatalogStatusAsync("payment",
+                        () => store.SavePaymentAsync(payment with { Ativo = !payment.Ativo }, create: false)), true));
+            AddSyncStatus(card, FleetStore.PaymentPrefix + payment.Id);
+            body.Add(Card(card));
+        }
+        if (store.PaymentCatalog.Count == 0)
+            body.Add(Empty("Nenhuma forma de pagamento no dispositivo."));
+    }
+
+    private async Task UpdateCatalogStatusAsync(string permission, Func<Task> save)
+    {
+        if (busy || !Can(permission)) return;
+        busy = true;
+        try
+        {
+            await save();
+            Render();
+            _ = SynchronizeWorkspaceAsync();
+        }
+        catch (Exception ex) when (ex is IOException or SQLite.SQLiteException or ArgumentException)
+        {
+            await DisplayAlertAsync("Cadastro local", ex is ArgumentException ? ex.Message : "Não foi possível salvar no dispositivo.", "OK");
+        }
+        finally { busy = false; }
     }
     private void Debts()
     {
         Header("Dívidas e parcelas", () => OpenForm("debt")); body.Add(Button("Voltar ao financeiro", () => Go(4), true));
-        foreach (var d in store.Data.Debts) body.Add(Card(Stack(Text(d.Description, 16, bold: true), Text($"{d.Installments} parcelas de {Money(d.InstallmentAmount)}"), Text($"Total: {Money(d.Installments * d.InstallmentAmount)}", 17, Blue, true), Text($"Primeiro vencimento: {Date(d.FirstDueDate)}", 12, Muted), Text(d.EarlySettlement is decimal value ? $"Quitação informada: {Money(value)}" : "Sem valor de quitação antecipada", 12), Text($"{store.Data.Transactions.Count(t => t.DebtId == d.Id && t.Status == "Pendente")} parcela(s) pendente(s)", 12))));
+        foreach (var debt in store.Data.Debts)
+        {
+            var installments = store.Data.Transactions.Where(x => x.DebtId == debt.Id && x.Source != FleetStore.MovementSource)
+                .OrderBy(x => x.DueDate).ToArray();
+            var card = Stack(Text(debt.Description, 16, bold: true),
+                Text($"{debt.Installments} parcelas de {Money(debt.InstallmentAmount)}"),
+                Text($"Total: {Money(debt.Installments * debt.InstallmentAmount)}", 17, Blue, true),
+                Text($"Primeiro vencimento: {Date(debt.FirstDueDate)}", 12, Muted),
+                Text(debt.EarlySettlement is decimal value ? $"Quitação informada: {Money(value)}" : "Sem valor de quitação antecipada", 12),
+                Text($"{installments.Count(x => x.Status == "Pendente")} parcela(s) pendente(s)", 12));
+            if (!store.IsDemo)
+            {
+                if (installments.Any(x => x.Source == FleetStore.DebtInstallmentSource))
+                {
+                    AddSyncStatus(card, FleetStore.DebtPrefix + debt.Id);
+                    if (installments.FirstOrDefault(x => x.Status == "Pendente") is { } next)
+                        card.Add(Button($"Dar baixa na parcela {store.InstallmentNumber(next)}", async () => await SettleAsync(next), true));
+                    foreach (var installment in installments)
+                    {
+                        var number = store.InstallmentNumber(installment);
+                        AddSyncStatus(card, FleetStore.SettlementKey(installment.Id, debt.Id, number), $"Parcela {number} • ");
+                    }
+                }
+                else
+                    card.Add(Text("Somente neste dispositivo", 12, Muted));
+            }
+            body.Add(Card(card));
+        }
         if (store.Data.Debts.Count == 0) body.Add(Empty("Cadastre uma dívida para gerar as parcelas locais."));
     }
 }

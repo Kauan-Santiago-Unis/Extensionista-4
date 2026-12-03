@@ -10,7 +10,7 @@
       {
         "Path": "src\\Aplicativo.Mobile\\Aplicativo.Mobile.csproj",
         "Action": "Start",
-        "DebugTarget": "Medium Phone API 36.0 (Android 16.0 – API 36)"
+        "DebugTarget": "Medium Phone API 36.0 SSD (Android 16.0 – API 36)"
       }
     ]
   },

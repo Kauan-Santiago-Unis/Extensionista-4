@@ -7,5 +7,7 @@
   </Folder>
   <Project Path="src/Aplicativo.Api/Aplicativo.Api.csproj" />
   <Project Path="src/Aplicativo.Core/Aplicativo.Core.csproj" />
-  <Project Path="src/Aplicativo.Mobile/Aplicativo.Mobile.csproj" />
+  <Project Path="src/Aplicativo.Mobile/Aplicativo.Mobile.csproj">
+    <Deploy Solution="Debug|*" />
+  </Project>
 </Solution>
