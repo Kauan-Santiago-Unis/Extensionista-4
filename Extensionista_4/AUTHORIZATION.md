@@ -16,7 +16,7 @@ Modulo (Codigo)
 
 ```mermaid
 erDiagram
-    GRUPO_USUARIO ||--o{ USUARIO : possui
+    GRUPO_USUARIO |o--o{ USUARIO : possui
     GRUPO_USUARIO ||--o{ GRUPO_USUARIO_MODULO : possui
     MODULO ||--o{ GRUPO_USUARIO_MODULO : compoe
 
@@ -68,11 +68,11 @@ Um `Usuario` pode pertencer a no máximo um grupo. `GrupoUsuarioId` é opcional 
 | `Ativo` | Pode acessar os módulos ativos do seu grupo ativo. |
 | `Inativo` | Login recusado com HTTP 403 e sem emissão de novo JWT. |
 
-O login não altera automaticamente `Status`, `GrupoUsuarioId` ou módulos. Ele apenas atualiza e-mail, nome, foto e último login do usuário identificado por `GoogleSubject`.
+No fluxo normal, a API cadastra novos usuários como `AguardandoAprovacao` e atualiza os dados de perfil e o último login dos usuários existentes, identificados por `GoogleSubject`. A aprovação automática só ocorre nas condições do bootstrap abaixo.
 
 ## Bootstrap do primeiro administrador
 
-Configure o e-mail por User Secrets:
+Na pasta `Extensionista_4` que contém `Extensionista_4.slnx`, configure o e-mail por User Secrets.
 
 ```powershell
 dotnet user-secrets set `
@@ -81,7 +81,7 @@ dotnet user-secrets set `
   --project ".\src\Aplicativo.Api\Aplicativo.Api.csproj"
 ```
 
-No primeiro login dessa conta, a API cria ou localiza o grupo `Administrador`, associa os módulos iniciais, muda o usuário para `Ativo` e atribui o grupo. O e-mail não fica hardcoded no código.
+Durante o login, a API verifica as migrations pendentes e garante que o grupo `Administrador` tenha os módulos iniciais. Se o e-mail corresponder a `Bootstrap:AdminEmail`, o status estiver em `AguardandoAprovacao` e o usuário ainda estiver sem grupo, a API muda o status para `Ativo` e atribui o grupo `Administrador`.
 
 ## Autorização por módulo
 
@@ -101,6 +101,16 @@ O `ModuleAuthorizationHandler` consulta o banco a cada autorização e exige:
 4. módulo existente, ativo e associado ao grupo.
 
 As permissões não são gravadas como fonte definitiva no JWT. O JWT contém identidade e informações básicas para a sessão, mas mudanças de grupo ou módulo passam a valer nas próximas autorizações sem depender da expiração do token.
+
+## Administração no aplicativo
+
+Com uma conta ativa e acesso ao módulo `ADMINISTRACAO`, abra **Perfil → Administração**.
+
+- Em **Usuários → Editar acesso**, escolha o usuário, defina o status como **Ativo**, selecione um grupo e salve. A mesma tela permite alterar o grupo ou inativar a conta.
+- Em **Grupos**, cadastre ou edite o grupo. Use **Módulos do grupo** para atribuir permissões e salve.
+- Em **Módulos**, cadastre ou edite os módulos do catálogo, incluindo seu estado ativo ou inativo.
+
+O aplicativo consulta `GET /api/auth/me` para atualizar o status, o grupo e os módulos disponíveis. Uma conta ativa com `VIAGENS` e sem acesso inicial ao dashboard ou à frota abre diretamente em **Viagens**, independentemente do nome do grupo. A API valida o acesso em cada endpoint protegido.
 
 ## Endpoints administrativos
 
@@ -126,12 +136,10 @@ O modelo fica em `Aplicativo.Core/Models/AuthorizationModels.cs`. O `DbContext` 
 - `GrupoUsuarioModulo`;
 - chaves, índices únicos, FKs e chave composta da associação.
 
-Para aplicar a migration:
+Para aplicar as migrations manualmente, execute o comando na pasta que contém `Extensionista_4.slnx`.
 
 ```powershell
 dotnet ef database update `
   --project ".\src\Aplicativo.Api\Aplicativo.Api.csproj" `
   --startup-project ".\src\Aplicativo.Api\Aplicativo.Api.csproj"
 ```
-
-O endpoint `GET /api/auth/me` consulta o banco e retorna o status atual, o grupo e os módulos ativos para o Mobile montar a navegação. O Mobile pode esconder telas por UX, mas a API continua sendo a autoridade final.

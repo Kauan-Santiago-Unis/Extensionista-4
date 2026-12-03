@@ -7,10 +7,12 @@ Estas regras devem ser consultadas antes de alterações arquiteturais, criaçã
 ## 1. Estrutura da solução
 
 ```text
-Aplicativo.sln
-├── Aplicativo.Core
-├── Aplicativo.Api
-└── Aplicativo.Mobile
+Extensionista_4/
+├── Extensionista_4.slnx
+└── src/
+    ├── Aplicativo.Core/
+    ├── Aplicativo.Api/
+    └── Aplicativo.Mobile/
 ```
 
 `Aplicativo.Api` e `Aplicativo.Mobile` podem referenciar `Aplicativo.Core`. O `Aplicativo.Core` nunca deve referenciar API, Mobile, ASP.NET Core, Entity Framework Core, SQL Server, .NET MAUI, Android, iOS ou Scalar.
