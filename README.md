@@ -4,7 +4,7 @@ Aplicativo multiplataforma para controle financeiro e gerenciamento de frota log
 
 ## Objetivo
 
-O LogTrack deverá permitir o controle de:
+O LogTrack centraliza a operação da frota e o controle financeiro.
 
 - veículos e informações da frota;
 - viagens, rotas, hodômetro e manutenção;
@@ -47,7 +47,7 @@ O Core não deve referenciar ASP.NET Core, Entity Framework Core, SQL Server, .N
 
 ### Aplicativo.Api
 
-Contém controllers, services, handlers, validação do Google, JWT, OpenAPI/Scalar e, na etapa de persistência central, DbContext, mappings, repositories e migrations do SQL Server.
+Contém controllers, services, handlers, validação do Google, JWT, OpenAPI/Scalar, DbContext, mappings, repositories e migrations do SQL Server.
 
 ### Aplicativo.Mobile
 
@@ -93,7 +93,7 @@ Enquanto o fluxo de desktop ainda realiza a troca do authorization code no aplic
 
 Feche e reabra o Visual Studio depois disso. O `GoogleAuthService` lê essa variável somente no Windows; ela não deve ser adicionada ao Git, ao `.csproj` ou ao `appsettings.json`.
 
-Para testar essa configuração, use o perfil `FullStack` com `Aplicativo.Api` em `IIS Express` e `Aplicativo.Mobile` em `Windows Machine`. Depois de selecionar **Continuar com Google**, o navegador deve concluir o OAuth2 e retornar ao LogTrack. Se aparecer `client_secret is missing`, reinicie o Visual Studio para que ele carregue a variável de ambiente.
+Para testar essa configuração, use o perfil `FullStack - Windows` com `Aplicativo.Api` em `IIS Express` e `Aplicativo.Mobile` em `Windows Machine`. Depois de selecionar **Continuar com Google**, o navegador deve concluir o OAuth2 e retornar ao LogTrack. Se aparecer `client_secret is missing`, reinicie o Visual Studio para que ele carregue a variável de ambiente.
 
 ### iOS e MacCatalyst
 
@@ -103,15 +103,12 @@ Mais detalhes estão em [AUTHENTICATION.md](Extensionista_4/AUTHENTICATION.md).
 
 ## Estratégia offline-first
 
-O Mobile salva as operações primeiro no SQLite. A sincronização de negócio deve enviar a fila pela API REST, que é a única camada conectada ao SQL Server. A fila de demonstração é local, e o envio automático de dados de negócio à API ainda está em integração.
+O Mobile lê e grava os dados de negócio no SQLite. As operações feitas offline entram na fila local (outbox). Para contas autenticadas, o aplicativo processa a fila em segundo plano enquanto está aberto e há conexão. A API REST recebe as operações e acessa o SQL Server.
 
-- As telas devem ler primeiro do SQLite local.
-- Criações e alterações devem ser salvas localmente antes da sincronização.
-- Alterações offline devem entrar em uma fila outbox local.
-- A sincronização deve ser assíncrona, retomável e idempotente.
-- Falhas de rede não devem apagar dados locais.
-- O Mobile nunca acessa o SQL Server diretamente.
-- O JWT e a sessão ficam no `SecureStorage`, não na fila de sincronização.
+- O app sincroniza categorias, formas de pagamento, movimentações, dívidas, veículos, manutenções, rotas, viagens e abastecimentos.
+- Falhas de rede mantêm as operações pendentes. O app retoma o envio e usa identificadores das operações para evitar duplicatas.
+- Cada conta tem seus próprios dados locais. Os dados de demonstração ficam no dispositivo e são excluídos da sincronização.
+- O JWT e a sessão ficam no `SecureStorage`.
 
 ### SQLite local
 
@@ -140,14 +137,14 @@ Modelos exclusivos do SQLite devem permanecer no Mobile, e não no `Aplicativo.C
 - .NET SDK 10.
 - Android SDK e um emulador ou dispositivo Android.
 - Windows 10/11 para executar o alvo Windows.
-- SQL Server para a etapa de persistência central da API.
+- SQL Server para a persistência central da API.
 - Conta/projeto configurado no Google Cloud para os Client IDs OAuth.
 
 ## Configuração local da API
 
-Configure a conexão com o SQL Server e os demais valores sensíveis em User Secrets para desenvolvimento. Na hospedagem, configure `ConnectionStrings__DefaultConnection` no ambiente da API. A aplicação exige uma conexão explícita e o Mobile usa apenas a URL da API.
+Configure a conexão com o SQL Server e os demais valores sensíveis em User Secrets para desenvolvimento. Na hospedagem, configure `ConnectionStrings__DefaultConnection` e `Jwt__Key` no ambiente da API. A aplicação exige uma conexão explícita e o Mobile usa apenas a URL da API.
 
-Na pasta `Extensionista_4`, execute:
+Execute os comandos na pasta `Extensionista_4` que contém o arquivo `Extensionista_4.slnx`.
 
 ```powershell
 dotnet user-secrets set `
@@ -162,7 +159,7 @@ dotnet user-secrets set `
 
 dotnet user-secrets set `
   "Jwt:Key" `
-  "SUA_CHAVE_LOCAL_COM_PELO_MENOS_32_CARACTERES" `
+  "SUA_CHAVE_LOCAL_COM_PELO_MENOS_32_BYTES" `
   --project ".\src\Aplicativo.Api\Aplicativo.Api.csproj"
 
 dotnet user-secrets set `
@@ -176,7 +173,7 @@ dotnet user-secrets set `
   --project ".\src\Aplicativo.Api\Aplicativo.Api.csproj"
 ```
 
-Informe o servidor e o banco na string de conexão. Use diretamente o formato `Server=...;Database=...;...`, com a autenticação e a criptografia do ambiente. Não versionar Client Secrets, chaves JWT, senhas ou connection strings reais.
+Use uma chave JWT aleatória com pelo menos 32 bytes em UTF-8. Informe o servidor e o banco na string de conexão. Use diretamente o formato `Server=...;Database=...;...`, com a autenticação e a criptografia do ambiente. Não versionar Client Secrets, chaves JWT, senhas ou connection strings reais.
 
 ### Banco e autorização
 
@@ -197,9 +194,9 @@ O endpoint `GET /api/auth/me` retorna o status atual, o grupo atual e os módulo
 ## Executando no Visual Studio
 
 1. Abra [Extensionista_4.slnx](Extensionista_4/Extensionista_4.slnx).
-2. Selecione o perfil `FullStack`.
-3. Execute `Aplicativo.Api` com IIS Express.
-4. Execute `Aplicativo.Mobile` no emulador Android ou em `Windows Machine`.
+2. Selecione `FullStack - Android` para testar no Android ou `FullStack - Windows` para testar no Windows. Os dois perfis iniciam a API com IIS Express.
+3. No Android, selecione seu emulador ou dispositivo como destino do Mobile. O perfil vem configurado com `Medium Phone API 36.0 SSD`. Se esse AVD não estiver disponível na sua máquina, escolha um destino Android instalado.
+4. No Windows, use o destino `Windows Machine`.
 
 Com o IIS Express, a documentação Scalar fica disponível em:
 
@@ -220,22 +217,26 @@ https://localhost:7240/scalar/v1
 - Login Google funciona no Android.
 - Login Google funciona no Windows.
 - O JWT é salvo no `SecureStorage`.
-- A migration inicial de autorização é aplicada no SQL Server local.
+- As migrations de autorização e de negócio estão aplicadas no SQL Server configurado.
 - `/api/auth/me` retorna status, grupo e módulos atuais.
 - O banco SQLite é criado na primeira utilização do `LocalDatabase`.
 - Dados locais continuam acessíveis sem conexão.
 
+## Testes automatizados
+
+Execute na raiz do repositório, onde fica este README. A suíte `Aplicativo.DemoChecks` tem 95 verificações, incluindo persistência no SQLite, fila de sincronização, permissões e indicadores.
+
+```powershell
+dotnet run --project ".\Extensionista_4\tests\Aplicativo.DemoChecks\Aplicativo.DemoChecks.csproj"
+```
+
 ## Estado atual
 
-- Estrutura inicial da solução criada.
-- Autenticação Google configurada para Android e Windows.
-- API emitindo JWT próprio do LogTrack.
-- Scalar configurado para documentação e testes.
-- Infraestrutura inicial de SQLite e fila de sincronização criada.
-- Persistência de usuários e infraestrutura inicial de RBAC implementadas com SQL Server e EF Core.
-- O esquema de negócio tem nove entidades com mappings do EF Core e migration: Categoria, Forma de Pagamento, Movimentação, Dívida, Veículo, Manutenção, Rota, Viagem e Abastecimento.
-- A API tem endpoints de negócio para Categoria, Forma de Pagamento e Movimentação.
-- No Mobile, cada conta tem seus dados locais separados da demonstração. A sincronização de negócio e a administração de usuários pela interface ainda estão pendentes.
+- **API** — endpoints, serviços e persistência para categorias, formas de pagamento, movimentações, dívidas, veículos, manutenções, rotas, viagens e abastecimentos. O esquema usa mappings do EF Core e migrations no SQL Server.
+- **Aplicativo** — integração offline-first com SQLite e sincronização dos nove módulos. A demonstração e as contas autenticadas têm espaços de dados locais separados.
+- **Administração** — aprovação de usuários, gestão de grupos e atribuição de módulos no app. A API valida as permissões. O app monta a navegação conforme os módulos disponíveis e abre diretamente em Viagens para o perfil de motorista.
+- **Dashboard** — rentabilidade por viagem, custo por quilômetro, rota mais lucrativa e consumo médio calculados a partir dos dados locais, atualizados pela sincronização.
+- **Autenticação** — login Google e JWT próprio do LogTrack. A configuração para iOS e Mac Catalyst segue pendente.
 
 ## Documentos relacionados
 
