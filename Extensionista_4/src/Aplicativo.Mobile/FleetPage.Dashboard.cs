@@ -8,8 +8,16 @@ public partial class FleetPage
     private void Home()
     {
         Header($"Olá, {DisplayName.Split(' ')[0]}!");
-        if (role == "Gestor de Frota") { LogisticsStats(); return; }
-        PeriodFilter();
+        var showFinancials = Can("finance");
+        var showLogistics = Can("logistics") && Can("trips");
+        if (showFinancials || showLogistics)
+            PeriodFilter();
+
+        if (!showFinancials)
+        {
+            if (showLogistics) LogisticsStats(includeFinancials: false);
+            return;
+        }
         var records = store.Ledger.Where(x => x.ReferenceDate.Date >= periodStart && x.ReferenceDate.Date <= periodEnd).ToList();
         var tiles = new Grid { ColumnDefinitions = [new(GridLength.Star), new(GridLength.Star)], RowDefinitions = [new(GridLength.Auto), new(GridLength.Auto)], ColumnSpacing = 10, RowSpacing = 10 };
         View Metric(string caption, string value, Color color) => Card(Stack(Text(caption, 11, Muted), Text(value, 20, color, true)));
@@ -17,7 +25,10 @@ public partial class FleetPage
         tiles.Add(Metric("Saldo até o fim do período", Money(balance), balance >= 0 ? Green : Red), 0, 0);
         tiles.Add(Metric("A receber no período", Money(records.Where(x => x.Status == "Pendente" && x.Amount > 0 && x.DueDate.HasValue).Sum(x => x.Amount)), Green), 1, 0);
         tiles.Add(Metric("A pagar no período", Money(-records.Where(x => x.Status == "Pendente" && x.Amount < 0 && x.DueDate.HasValue).Sum(x => x.Amount)), Red), 0, 1);
-        tiles.Add(Metric("Viagens ativas no período", store.Data.Trips.Count(t => t.StartedAt.Date <= periodEnd && (t.FinishedAt is null || t.FinishedAt.Value.Date >= periodStart)).ToString(), Blue), 1, 1); body.Add(tiles);
+        if (showLogistics)
+            tiles.Add(Metric("Viagens ativas no período", store.Data.Trips.Count(t => t.StartedAt.Date <= periodEnd && (t.FinishedAt is null || t.FinishedAt.Value.Date >= periodStart)).ToString(), Blue), 1, 1);
+        body.Add(tiles);
+        if (showLogistics) LogisticsStats(includeFinancials: true);
         body.Add(Text("Fluxo de caixa mensal", 18, bold: true));
         body.Add(Filters(["3 meses", "6 meses", "1 ano", "2 anos", "Máximo"], chartMonths switch { 3 => "3 meses", 6 => "6 meses", 12 => "1 ano", 24 => "2 anos", _ => "Máximo" }, value => { chartMonths = value switch { "3 meses" => 3, "6 meses" => 6, "1 ano" => 12, "2 anos" => 24, _ => 0 }; Render(); }));
         var first = store.Ledger.Select(x => x.ReferenceDate).DefaultIfEmpty(periodEnd).Min();
@@ -30,7 +41,6 @@ public partial class FleetPage
         body.Add(Text("Despesas por categoria (período)", 18, bold: true));
         var slices = records.Where(x => x.Status == "Pago/Recebido" && x.Amount < 0).GroupBy(x => x.Category).Select(g => (g.Key, -g.Sum(x => x.Amount))).ToArray();
         if (slices.Length > 0) body.Add(new ExpenseChart(slices, async (label, amount) => await DisplayAlertAsync(label, Money(amount), "OK"))); else body.Add(Empty("Sem despesas pagas neste período."));
-        if (Can("logistics")) LogisticsStats();
     }
     private void PeriodFilter()
     {

@@ -1,4 +1,5 @@
 using Aplicativo.Api.Services;
+using Aplicativo.Core.Application.DTO;
 using Aplicativo.Core.Models;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -75,12 +76,13 @@ public sealed record UserResponse(
 {
     public static UserResponse From(Usuario user)
     {
-        var modules = user.GrupoUsuario?.GrupoUsuarioModulos
+        var modules = user.Status == StatusUsuario.Ativo && user.GrupoUsuario is { Ativo: true } activeGroup
+            ? activeGroup.GrupoUsuarioModulos
             .Where(x => x.Modulo.Ativo)
             .Select(x => new ModuleResponse(x.Modulo.Codigo, x.Modulo.Nome))
             .DistinctBy(x => x.Code, StringComparer.OrdinalIgnoreCase)
             .OrderBy(x => x.Code)
-            .ToArray() ?? [];
+            .ToArray() : [];
 
         var group = user.GrupoUsuario is null
             ? null
@@ -97,5 +99,4 @@ public sealed record UserResponse(
     }
 }
 
-public sealed record GroupResponse(int Id, string Name);
 public sealed record ModuleResponse(string Code, string Name);

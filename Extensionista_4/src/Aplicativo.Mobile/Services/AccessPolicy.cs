@@ -13,3 +13,41 @@ public static class AccessPolicy
         _ => false
     };
 }
+
+internal sealed class AccountAccess(string status, IEnumerable<string> modules)
+{
+    private readonly HashSet<string> grants = new(modules, StringComparer.OrdinalIgnoreCase);
+
+    public bool Can(string action) => status == "Ativo" && action switch
+    {
+        "dashboard" => grants.Contains("DASHBOARD"),
+        "finance" => grants.Contains("FINANCEIRO"),
+        "category" => grants.Contains("CATEGORIAS_FINANCEIRAS"),
+        "payment" => grants.Contains("FORMAS_PAGAMENTO"),
+        "fleet" or "manageFleet" or "logistics" => grants.Contains("FROTA"),
+        "maintenance" => grants.Contains("MANUTENCAO"),
+        "route" => grants.Contains("ROTAS"),
+        "trips" => grants.Contains("VIAGENS"),
+        "admin" => grants.Contains("ADMINISTRACAO"),
+        "profile" => true,
+        _ => false
+    };
+
+    public bool CanOpenTab(int index) => index switch
+    {
+        0 => Can("dashboard"),
+        1 => Can("fleet") || Can("maintenance") || Can("route"),
+        2 => Can("maintenance"),
+        3 => Can("manageFleet"),
+        4 => Can("finance") || Can("category") || Can("payment"),
+        5 => Can("profile"),
+        6 => Can("trips"),
+        7 => Can("route"),
+        8 => Can("category"),
+        9 => Can("payment"),
+        10 => Can("finance"),
+        _ => false
+    };
+
+    public int StartTab => CanOpenTab(0) ? 0 : CanOpenTab(1) ? 1 : CanOpenTab(6) ? 6 : CanOpenTab(4) ? 4 : 5;
+}

@@ -50,17 +50,11 @@ public sealed class GoogleAuthService
     {
         EnsureConfigured();
         var googleToken = await GetGoogleIdTokenAsync(cancellationToken);
-        using var apiRequest = new HttpRequestMessage(HttpMethod.Post, $"{ApiBaseUrl}/api/auth/google")
+        using var apiRequest = new HttpRequestMessage(HttpMethod.Post, "api/auth/google")
         {
             Content = JsonContent.Create(new { idToken = googleToken.IdToken, nonce = googleToken.Nonce })
         };
-#if ANDROID && DEBUG
-        // O emulador chega ao computador por 10.0.2.2, mas o IIS Express
-        // está vinculado ao hostname localhost. Mantemos a URL com 10.0.2.2
-        // para alcançar o host e informamos ao IIS Express o hostname aceito.
-        apiRequest.Headers.Host = "localhost:44380";
-#endif
-        using var apiResponse = await _httpClient.SendAsync(apiRequest, cancellationToken);
+        using var apiResponse = await SendApiAsync(apiRequest, null, cancellationToken);
         var body = await apiResponse.Content.ReadAsStringAsync(cancellationToken);
         if (!apiResponse.IsSuccessStatusCode)
             throw new InvalidOperationException($"A API recusou o login ({(int)apiResponse.StatusCode}): {body}");
@@ -83,12 +77,9 @@ public sealed class GoogleAuthService
         if (session is null)
             return null;
 
-        using var request = new HttpRequestMessage(HttpMethod.Get, $"{ApiBaseUrl}/api/auth/me");
-        request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", session.AccessToken);
-#if ANDROID && DEBUG
-        request.Headers.Host = "localhost:44380";
-#endif
-        using var response = await _httpClient.SendAsync(request, cancellationToken);
+        using var request = new HttpRequestMessage(HttpMethod.Get, "api/auth/me");
+        using var response = await SendApiAsync(request, session.AccessToken, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
         if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
         {
             await SignOutAsync();
@@ -101,11 +92,24 @@ public sealed class GoogleAuthService
             throw new InvalidOperationException("A API retornou uma sessão inválida.");
 
         var refreshed = session with { User = user };
+        cancellationToken.ThrowIfCancellationRequested();
         await SecureStorage.Default.SetAsync(SessionKey, JsonSerializer.Serialize(refreshed));
         return refreshed;
     }
 
     public Task SignOutAsync() { SecureStorage.Default.Remove(SessionKey); return Task.CompletedTask; }
+
+    internal Task<HttpResponseMessage> SendApiAsync(
+        HttpRequestMessage request, string? accessToken, CancellationToken cancellationToken)
+    {
+        request.RequestUri = new Uri(new Uri(ApiBaseUrl + "/"), request.RequestUri!);
+        if (accessToken is not null)
+            request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", accessToken);
+#if ANDROID && DEBUG
+        request.Headers.Host = "localhost:44380";
+#endif
+        return _httpClient.SendAsync(request, cancellationToken);
+    }
 
     private static async Task<GoogleIdTokenResult> GetGoogleIdTokenAsync(CancellationToken cancellationToken)
     {

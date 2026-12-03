@@ -1,6 +1,10 @@
+using System.Globalization;
+using Aplicativo.Core.Application.DTO;
 using Aplicativo.Core.Models;
 using Aplicativo.Mobile.Services;
+using Aplicativo.Mobile.Services.Api;
 using Aplicativo.Mobile.Views;
+using Microsoft.Maui.Controls.Shapes;
 using static Aplicativo.Mobile.Views.Ui;
 
 namespace Aplicativo.Mobile;
@@ -10,56 +14,123 @@ public partial class FleetPage
     private string role = "Administrador";
     private bool busy;
     private string Actor => session?.User.Id ?? (role == "Operador/Motorista" ? "driver" : "admin");
-    private bool HasModule(string code) => session?.User.EffectiveModules.Any(x => string.Equals(x.Code, code, StringComparison.OrdinalIgnoreCase)) == true;
-    private bool Can(string action) => session is not null
-        ? session.User.EffectiveStatus == "Ativo" && action switch
-        {
-            "dashboard" => HasModule("DASHBOARD"),
-            "finance" => HasModule("FINANCEIRO"),
-            "fleet" or "manageFleet" => HasModule("FROTA"),
-            "trips" => HasModule("VIAGENS"),
-            "logistics" => HasModule("FROTA") || HasModule("VIAGENS"),
-            "admin" => HasModule("ADMINISTRACAO"),
-            "profile" => true,
-            _ => false
-        }
-        : AccessPolicy.Can(role, action);
-    private bool TabAllowed(int index) => session is not null
-        ? index switch
-        {
-            0 => Can("dashboard") || Can("finance") || Can("logistics"),
-            1 => Can("fleet"),
-            2 or 3 or 7 => Can("manageFleet"),
-            4 or 8 or 9 or 10 => Can("finance"),
-            6 => Can("trips"),
-            11 => Can("admin"),
-            _ => Can("profile")
-        }
-        : Can(index switch { 0 => role == "Gestor de Frota" ? "logistics" : "finance", 1 => "fleet", 2 or 3 or 7 => "manageFleet", 4 or 8 or 9 or 10 => "finance", 6 => "trips", 11 => "admin", _ => "profile" });
-    private bool FormAllowed(string kind) => Can(kind switch { "transaction" or "category" or "payment" or "debt" => "finance", "vehicle" or "maintenance" or "fuel" or "route" => "manageFleet", "trip" => "trips", "company" => "admin", _ => "profile" });
+    private AccountAccess? accountAccess;
+    private static AccountAccess GetAccountAccess(AppSession account) =>
+        new(account.User.EffectiveStatus, account.User.EffectiveModules.Select(x => x.Code));
+    private bool Can(string action) => accountAccess?.Can(action) ??
+        AccessPolicy.Can(role, action is "category" or "payment" ? "finance" : action is "maintenance" or "route" ? "manageFleet" : action);
+    private bool TabAllowed(int index) => accountAccess?.CanOpenTab(index) ??
+        Can(index switch { 0 => role == "Gestor de Frota" ? "logistics" : "finance", 1 => "fleet", 2 or 3 or 7 => "manageFleet", 4 or 8 or 9 or 10 => "finance", 6 => "trips", 11 => "admin", _ => "profile" });
+    private bool FormAllowed(string kind) => (session is null || kind is not ("company" or "profile")) && Can(kind switch { "category" or "payment" or "maintenance" or "route" => kind, "transaction" or "debt" => "finance", "vehicle" or "fuel" => "manageFleet", "trip" => "trips", "company" => "admin", _ => "profile" });
     private void PendingApproval()
     {
         Root.Clear(); Root.RowDefinitions.Clear();
         var status = session?.User.EffectiveStatus == "Inativo" ? "Sua conta está inativa." : "Sua identidade foi autenticada, mas a conta ainda aguarda aprovação e atribuição de grupo.";
-        var panel = Stack(Text(session?.User.EffectiveStatus == "Inativo" ? "Acesso bloqueado" : "Aguardando aprovação", 25, Blue, true), Text(session?.Name ?? "Conta Google", 18), Text(status, 15, Muted), Button("Sair", async () => await SignOutAsync()));
+        var panel = Stack(Text(session?.User.EffectiveStatus == "Inativo" ? "Acesso bloqueado" : "Aguardando aprovação", 25, Blue, true), Text(session?.Name ?? "Conta Google", 18), Text(status, 15, Muted));
+        panel.Add(Button("Verificar aprovação", async () => await RefreshAccessAsync(showResult: true)));
+        panel.Add(Button("Sair", async () => await SignOutAsync(), true));
         panel.Padding = 28; panel.MaximumWidthRequest = 500; Root.Add(new ScrollView { Content = panel });
     }
     private void Go(int index) { if (!TabAllowed(index)) { _ = DisplayAlertAsync("Acesso negado", "Este perfil não pode acessar este módulo.", "OK"); return; } tab = index; Render(); }
-    private View NavigationBar()
-    {
-        var items = new[] { (0, "Início"), (1, "Frota"), (6, "Viagens"), (4, "Finanças"), (5, "Perfil") }.Where(x => TabAllowed(x.Item1)).ToArray();
-        var grid = new Grid { Padding = 6, ColumnSpacing = 4, BackgroundColor = Colors.White, MaximumWidthRequest = 760 };
-        for (var i = 0; i < items.Length; i++) { grid.ColumnDefinitions.Add(new(GridLength.Star)); var item = items[i]; var button = Button(item.Item2, () => Go(item.Item1), tab != item.Item1); button.FontSize = 11; button.Padding = new Thickness(2, 8); grid.Add(button, i); }
-        return Card(grid, padding: new Thickness(0));
-    }
     private void Profile()
     {
-        Header("Perfil"); body.Add(Card(Stack(Text(DisplayName, 19, bold: true), Text(session?.User.Group?.Name ?? role, 14, Blue), Text(session?.User.EffectiveStatus ?? "Demonstração local", 13, Muted))));
+        Header("Perfil");
+        var details = Stack(
+            Text(DisplayName, 19, bold: true),
+            Text(session?.User.Group?.Name ?? role, 14, Blue),
+            Text(session?.User.EffectiveStatus ?? "Demonstração local", 13, Muted));
+
+        if (session?.User is { } user)
+        {
+            var identity = new Grid
+            {
+                ColumnDefinitions = [new(GridLength.Auto), new(GridLength.Star)],
+                ColumnSpacing = 14
+            };
+            identity.Add(CreateProfileAvatar(user), 0);
+            identity.Add(details, 1);
+            body.Add(Card(identity));
+        }
+        else
+        {
+            body.Add(Card(details));
+        }
         if (Can("admin") && session is null) { body.Add(Button("Dados da empresa", () => OpenForm("company"), true)); body.Add(Button("Usuários da demonstração", () => Go(11), true)); }
-        if (role != "Operador/Motorista") body.Add(Button("Nome da demonstração", () => OpenForm("profile"), true));
-        body.Add(Card(Stack(Text("Armazenamento local", 16, bold: true), Text($"{store.Data.LocalOperations.Count} operação(ões) registrada(s) neste dispositivo. Nenhum registro foi enviado ao servidor. Sincronização automática e aprovação real dependem da API.", 12, Muted))));
+        if (session is not null && Can("admin"))
+            body.Add(Button("Administração", async () => await OpenAdministrationAsync()));
+        if (session is null && role != "Operador/Motorista") body.Add(Button("Nome da demonstração", () => OpenForm("profile"), true));
+        body.Add(VisualSettingsCard());
+        var storageMessage = session is null
+            ? "Os registros da demonstração ficam neste dispositivo."
+            : "Os cadastros de frota e finanças sincronizam com a API.";
+        body.Add(Card(Stack(Text("Armazenamento local", 16, bold: true),
+            Text($"{store.Data.LocalOperations.Count} operação(ões) registrada(s). {storageMessage}", 12, Muted))));
         body.Add(Button("Sair", async () => await SignOutAsync(), true));
     }
+    private static View CreateProfileAvatar(AppUser user)
+    {
+        const double size = 64;
+        var names = user.Name.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        var initials = names.Length switch
+        {
+            0 => "?",
+            1 => StringInfo.GetNextTextElement(names[0]),
+            _ => StringInfo.GetNextTextElement(names[0]) + StringInfo.GetNextTextElement(names[^1])
+        };
+
+        var initialsLabel = Text(initials.ToUpperInvariant(), 20, Blue, true);
+        initialsLabel.HorizontalTextAlignment = TextAlignment.Center;
+        initialsLabel.VerticalTextAlignment = TextAlignment.Center;
+
+        var avatar = new Grid
+        {
+            WidthRequest = size,
+            HeightRequest = size,
+            HorizontalOptions = LayoutOptions.Start,
+            VerticalOptions = LayoutOptions.Center,
+            BackgroundColor = Blue.WithAlpha(0.12f),
+            Clip = new EllipseGeometry
+            {
+                Center = new Point(size / 2, size / 2),
+                RadiusX = size / 2,
+                RadiusY = size / 2
+            }
+        };
+        avatar.Add(initialsLabel);
+
+        if (Uri.TryCreate(user.Picture, UriKind.Absolute, out var picture) && picture.Scheme == Uri.UriSchemeHttps)
+        {
+            var image = new Image
+            {
+                Source = new UriImageSource { Uri = picture, CachingEnabled = true },
+                Aspect = Aspect.AspectFill
+            };
+            SemanticProperties.SetDescription(image, "Foto de perfil");
+            avatar.Add(image);
+        }
+
+        return avatar;
+    }
+
+    private async Task OpenAdministrationAsync()
+    {
+        if (busy || session is not { } account || !Can("admin")) return;
+        var lifetime = workspaceLifetime;
+        bool Allowed() => lifetime is not null && ReferenceEquals(workspaceLifetime, lifetime) &&
+            session?.User.Id == account.User.Id && Can("admin");
+
+        busy = true;
+        try
+        {
+            var api = new AdministrationApiClient((request, token) =>
+                Allowed()
+                    ? authService.SendApiAsync(request, session!.AccessToken, token)
+                    : Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.Forbidden)));
+            await Navigation.PushModalAsync(new AdministrationPage(api, Allowed, () => RefreshAccessAsync()));
+        }
+        finally { busy = false; }
+    }
+
     private void Users()
     {
         Header("Usuários da demonstração"); body.Add(Text("Simulação de gestão de perfis. Não altera contas Google nem permissões no servidor.", 12, Muted));
@@ -79,8 +150,41 @@ public partial class FleetPage
     private async void OpenForm(string kind, object? editing = null)
     {
         if (!FormAllowed(kind)) { await DisplayAlertAsync("Acesso negado", "Este perfil não pode executar esta ação.", "OK"); return; }
-        if (kind is "maintenance" or "fuel" or "trip" && store.Data.Vehicles.Count == 0) { await DisplayAlertAsync("Cadastre um veículo", "Adicione um veículo antes de continuar.", "OK"); return; }
-        if (kind == "trip" && (!store.Data.Vehicles.Any(v => v.Status == "Disponível") || store.Data.Routes.Count == 0)) { await DisplayAlertAsync("Viagem indisponível", "É necessário ter uma rota e um veículo disponível.", "OK"); return; }
-        await Navigation.PushModalAsync(new RecordForm(kind, store, Render, () => FormAllowed(kind), editing, Actor));
+        if (kind == "debt" && !store.Data.Categories.Any(x => x.Active && x.Type == "Saída"))
+        {
+            await DisplayAlertAsync("Categoria da dívida", "Cadastre ou sincronize uma categoria de saída ativa antes de criar a dívida.", "OK");
+            return;
+        }
+        if ((kind is "maintenance" or "fuel" || kind == "trip" && store.IsDemo) && store.Data.Vehicles.Count == 0) { await DisplayAlertAsync("Cadastre um veículo", "Adicione um veículo antes de continuar.", "OK"); return; }
+        if (kind == "maintenance" && !store.IsDemo && !store.Data.Vehicles.Any(v => v.Status is "Disponível" or "Em manutenção"))
+        {
+            await DisplayAlertAsync("Veículo indisponível", "Selecione um veículo disponível ou em manutenção.", "OK");
+            return;
+        }
+        if (kind == "trip" && store.IsDemo && (!store.Data.Vehicles.Any(v => v.Status == "Disponível") || store.Data.Routes.Count == 0))
+        { await DisplayAlertAsync("Viagem indisponível", "É necessário ter uma rota e um veículo disponível.", "OK"); return; }
+        var currentStore = store;
+        OpcoesViagemDto? tripOptions = null;
+        var managesFleet = Can("manageFleet");
+        if (kind == "trip" && !currentStore.IsDemo)
+        {
+            try { tripOptions = await currentStore.TripFormOptionsAsync(managesFleet); }
+            catch (Exception ex) when (ex is IOException or SQLite.SQLiteException)
+            { await ShowLocalStorageErrorAsync(); return; }
+            if (!ReferenceEquals(activeStore, currentStore) || !FormAllowed(kind)) return;
+            if (tripOptions.Veiculos.Count == 0 || tripOptions.Rotas.Count == 0 || tripOptions.Motoristas.Count == 0)
+            {
+                await DisplayAlertAsync("Viagem indisponível", "A abertura precisa de veículo disponível, rota e motorista com acesso a Viagens. Sincronize os cadastros ou confira as opções disponíveis.", "OK");
+                return;
+            }
+        }
+        await Navigation.PushModalAsync(new RecordForm(
+            kind, currentStore, () =>
+            {
+                if (!ReferenceEquals(activeStore, currentStore)) return;
+                Render();
+                if (kind is "vehicle" or "maintenance" or "route" or "trip" or "fuel" or "category" or "payment" or "debt" or "transaction") _ = SynchronizeWorkspaceAsync();
+            },
+            () => ReferenceEquals(activeStore, currentStore) && FormAllowed(kind), editing, Actor, tripOptions, managesFleet));
     }
 }

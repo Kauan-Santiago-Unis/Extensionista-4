@@ -15,6 +15,7 @@ namespace Aplicativo.Mobile
                 {
                     fonts.AddFont("OpenSans-Regular.ttf", "OpenSansRegular");
                     fonts.AddFont("OpenSans-Semibold.ttf", "OpenSansSemibold");
+                    fonts.AddFont("lucide.ttf", "Lucide");
                 });
 
             builder.Services.AddSingleton<GoogleAuthService>();

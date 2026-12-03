@@ -103,7 +103,7 @@ Mais detalhes estão em [AUTHENTICATION.md](Extensionista_4/AUTHENTICATION.md).
 
 ## Estratégia offline-first
 
-O Mobile deve continuar funcional mesmo sem conexão.
+O Mobile salva as operações primeiro no SQLite. A sincronização de negócio deve enviar a fila pela API REST, que é a única camada conectada ao SQL Server. A fila de demonstração é local, e o envio automático de dados de negócio à API ainda está em integração.
 
 - As telas devem ler primeiro do SQLite local.
 - Criações e alterações devem ser salvas localmente antes da sincronização.
@@ -145,7 +145,7 @@ Modelos exclusivos do SQLite devem permanecer no Mobile, e não no `Aplicativo.C
 
 ## Configuração local da API
 
-Os valores sensíveis devem ser configurados com User Secrets e não no `appsettings.json`.
+Configure a conexão com o SQL Server e os demais valores sensíveis em User Secrets para desenvolvimento. Na hospedagem, configure `ConnectionStrings__DefaultConnection` no ambiente da API. A aplicação exige uma conexão explícita e o Mobile usa apenas a URL da API.
 
 Na pasta `Extensionista_4`, execute:
 
@@ -176,7 +176,7 @@ dotnet user-secrets set `
   --project ".\src\Aplicativo.Api\Aplicativo.Api.csproj"
 ```
 
-Não versionar Client Secrets, chaves JWT, senhas ou connection strings reais.
+Informe o servidor e o banco na string de conexão. Use diretamente o formato `Server=...;Database=...;...`, com a autenticação e a criptografia do ambiente. Não versionar Client Secrets, chaves JWT, senhas ou connection strings reais.
 
 ### Banco e autorização
 
@@ -189,6 +189,8 @@ dotnet ef database update `
   --project ".\src\Aplicativo.Api\Aplicativo.Api.csproj" `
   --startup-project ".\src\Aplicativo.Api\Aplicativo.Api.csproj"
 ```
+
+Após aplicar as migrations em um banco novo, execute o [script de catálogos financeiros padrão](scripts/CadastrarCatalogosFinanceirosPadrao.sql) no banco LogTrack. O script cadastra as categorias e formas de pagamento iniciais e pode ser repetido sem alterar os registros existentes.
 
 O endpoint `GET /api/auth/me` retorna o status atual, o grupo atual e os módulos ativos. A API também possui a policy reutilizável `[RequireModule("FROTA")]`; a autorização consulta o banco, portanto alterações de grupo/módulo não ficam presas ao conteúdo de um JWT antigo.
 
@@ -231,7 +233,9 @@ https://localhost:7240/scalar/v1
 - Scalar configurado para documentação e testes.
 - Infraestrutura inicial de SQLite e fila de sincronização criada.
 - Persistência de usuários e infraestrutura inicial de RBAC implementadas com SQL Server e EF Core.
-- Entidades de negócio, sincronização completa e administração visual no Mobile ainda devem ser implementadas conforme as funcionalidades forem desenvolvidas.
+- O esquema de negócio tem nove entidades com mappings do EF Core e migration: Categoria, Forma de Pagamento, Movimentação, Dívida, Veículo, Manutenção, Rota, Viagem e Abastecimento.
+- A API tem endpoints de negócio para Categoria, Forma de Pagamento e Movimentação.
+- No Mobile, cada conta tem seus dados locais separados da demonstração. A sincronização de negócio e a administração de usuários pela interface ainda estão pendentes.
 
 ## Documentos relacionados
 
