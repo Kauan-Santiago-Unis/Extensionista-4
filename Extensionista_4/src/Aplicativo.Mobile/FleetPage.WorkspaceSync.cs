@@ -42,10 +42,10 @@ public partial class FleetPage
     {
         if (DateTime.UtcNow >= nextAccessRefresh && Connectivity.Current.NetworkAccess != NetworkAccess.None)
             _ = RefreshAccessAsync();
-        await SynchronizeWorkspaceAsync();
+        await SynchronizeWorkspaceAsync(repeatIfBusy: false);
     }
 
-    private async Task SynchronizeWorkspaceAsync()
+    private async Task SynchronizeWorkspaceAsync(bool repeatIfBusy = true)
     {
         if (workspaceLifetime is null || activeStore is not { IsDemo: false } workspace)
             return;
@@ -53,7 +53,7 @@ public partial class FleetPage
         var token = workspaceLifetime.Token;
         if (!await workspaceSyncGate.WaitAsync(0))
         {
-            syncRequestedAgain = true;
+            if (repeatIfBusy) syncRequestedAgain = true;
             return;
         }
 
@@ -163,9 +163,7 @@ public partial class FleetPage
                 account.ExpiresAt <= DateTime.UtcNow)
                 return new HttpResponseMessage(HttpStatusCode.Unauthorized);
 
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(requestToken);
-            timeout.CancelAfter(TimeSpan.FromSeconds(8));
-            return await authService.SendApiAsync(request, account.AccessToken, timeout.Token);
+            return await authService.SendApiAsync(request, account.AccessToken, requestToken);
         }
     }
 

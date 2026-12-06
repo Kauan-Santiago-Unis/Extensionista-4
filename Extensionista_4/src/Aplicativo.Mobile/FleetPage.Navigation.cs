@@ -125,8 +125,13 @@ public partial class FleetPage
             VerticalOptions = LayoutOptions.Center
         };
         SemanticProperties.SetDescription(toggle, setting);
+        var status = Text(toggle.IsToggled ? "Ativado" : "Desativado", 12, Muted);
+        AutomationProperties.SetIsInAccessibleTree(status, false);
+        toggle.ThumbColor = toggle.IsToggled ? Colors.White : NavigationInactive;
         toggle.Toggled += (_, args) =>
         {
+            toggle.ThumbColor = args.Value ? Colors.White : NavigationInactive;
+            status.Text = args.Value ? "Ativado" : "Desativado";
             Preferences.Default.Set(key, args.Value);
             UpdateNavigationBar();
         };
@@ -135,6 +140,6 @@ public partial class FleetPage
         SemanticProperties.SetHeadingLevel(heading, SemanticHeadingLevel.Level2);
         var label = Text(setting, 13);
         AutomationProperties.SetIsInAccessibleTree(label, false);
-        return Card(Stack(heading, Row(label, toggle)));
+        return Card(Stack(heading, Row(Stack(label, status), toggle)));
     }
 }

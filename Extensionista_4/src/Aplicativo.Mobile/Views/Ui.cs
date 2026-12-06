@@ -39,8 +39,9 @@ internal static class Ui
         {
             Text = text, FontSize = 13, FontFamily = "OpenSansSemibold", CornerRadius = 9,
             MinimumHeightRequest = 48, Padding = new Thickness(12, 8),
-            BackgroundColor = secondary ? Colors.White : Blue, TextColor = secondary ? Blue : Colors.White,
-            BorderColor = secondary ? Line : Blue, BorderWidth = 1
+            BackgroundColor = secondary ? Color.FromArgb("#EDF5FF") : Color.FromArgb("#3070B8"),
+            TextColor = secondary ? Blue : Colors.White,
+            BorderColor = secondary ? Color.FromArgb("#C5DCF4") : Color.FromArgb("#3070B8"), BorderWidth = 1
         };
         button.Clicked += (_, _) => action();
         return button;
