@@ -24,8 +24,6 @@ public sealed class UserAuthorizationService(
         GoogleJsonWebSignature.Payload googleUser,
         CancellationToken cancellationToken)
     {
-        await _bootstrap.EnsureInitializedAsync(cancellationToken);
-
         var user = await _db.Usuarios
             .SingleOrDefaultAsync(x => x.GoogleSubject == googleUser.Subject, cancellationToken);
 

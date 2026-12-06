@@ -21,6 +21,7 @@ internal sealed class AccountAccess(string status, IEnumerable<string> modules)
     public bool Can(string action) => status == "Ativo" && action switch
     {
         "dashboard" => grants.Contains("DASHBOARD"),
+        "logisticsDashboard" => grants.Contains("DASHBOARD") && grants.Contains("FROTA") && grants.Contains("VIAGENS"),
         "finance" => grants.Contains("FINANCEIRO"),
         "category" => grants.Contains("CATEGORIAS_FINANCEIRAS"),
         "payment" => grants.Contains("FORMAS_PAGAMENTO"),

@@ -10,6 +10,15 @@ public static class ValidacaoFinanceira
     public static DateOnly DataLocal(DateTime instanteUtc) =>
         DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(instanteUtc, FusoSaoPaulo));
 
+    public static DateTime InicioDiaEmUtc(DateOnly dia)
+    {
+        var inicio = dia.ToDateTime(TimeOnly.MinValue);
+        // No início do horário de verão, a primeira hora do dia local não existia.
+        if (FusoSaoPaulo.IsInvalidTime(inicio))
+            inicio = inicio.AddHours(1);
+        return TimeZoneInfo.ConvertTimeToUtc(inicio, FusoSaoPaulo);
+    }
+
     public static bool PrimeiroVencimentoValido(DateOnly vencimento, int parcelas) =>
         parcelas is >= 1 and <= 360 && vencimento != DateOnly.MinValue &&
         vencimento <= DateOnly.MaxValue.AddMonths(1 - parcelas);

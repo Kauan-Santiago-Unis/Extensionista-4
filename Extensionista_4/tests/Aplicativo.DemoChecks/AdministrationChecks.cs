@@ -14,15 +14,15 @@ internal static class AdministrationChecks
         var driver = new AccountAccess("Ativo", ["viagens"]);
         var pending = new AccountAccess("AguardandoAprovacao", ["ADMINISTRACAO", "FINANCEIRO", "VIAGENS"]);
         var inactive = new AccountAccess("Inativo", ["ADMINISTRACAO", "VIAGENS"]);
-        check(admin.Can("admin") && admin.StartTab == 0 && admin.CanOpenTab(1) && admin.CanOpenTab(4) && admin.CanOpenTab(6),
+        check(admin.Can("admin") && admin.Can("logisticsDashboard") && admin.StartTab == 0 && admin.CanOpenTab(1) && admin.CanOpenTab(4) && admin.CanOpenTab(6),
             "Administrator navigation follows the granted modules");
-        check(fleet.StartTab == 0 && fleet.Can("logistics") && fleet.CanOpenTab(1) && fleet.CanOpenTab(6) &&
+        check(fleet.StartTab == 0 && fleet.Can("logisticsDashboard") && fleet.CanOpenTab(1) && fleet.CanOpenTab(6) &&
             !fleet.Can("finance") && !fleet.CanOpenTab(4) && !fleet.Can("admin"),
             "Fleet manager sees logistics and trips without cash flow or administration");
-        check(finance.StartTab == 0 && finance.CanOpenTab(4) && finance.CanOpenTab(8) && finance.CanOpenTab(9) &&
+        check(finance.StartTab == 0 && !finance.Can("logisticsDashboard") && finance.CanOpenTab(4) && finance.CanOpenTab(8) && finance.CanOpenTab(9) &&
             !finance.CanOpenTab(1) && !finance.CanOpenTab(6) && !finance.Can("admin"),
             "Finance navigation excludes fleet, trips and administration");
-        check(driver.StartTab == 6 && driver.CanOpenTab(6) && !driver.CanOpenTab(0) && !driver.CanOpenTab(4) &&
+        check(driver.StartTab == 6 && !driver.Can("logisticsDashboard") && driver.CanOpenTab(6) && !driver.CanOpenTab(0) && !driver.CanOpenTab(4) &&
             !driver.CanOpenTab(1) && !driver.Can("admin"), "Driver opens directly in trips without dashboard or finance");
         check(!pending.CanOpenTab(6) && !pending.Can("admin") && !inactive.Can("admin"),
             "Pending and inactive users cannot open active modules even with cached grants");
@@ -45,18 +45,33 @@ internal static class AdministrationChecks
         check(users.Single(x => x.Id == pendingId) is { Status: "AguardandoAprovacao", Group: null } &&
             await GetStatus(anonymous, "api/authorization/users") == HttpStatusCode.Unauthorized,
             "Administrator can see the pending user and unauthenticated access is denied");
-        check(await GetStatus(fleetHttp, "api/veiculos") == HttpStatusCode.OK &&
-            await GetStatus(fleetHttp, "api/movimentacoes") == HttpStatusCode.Forbidden &&
-            await GetStatus(fleetHttp, "api/authorization/users") == HttpStatusCode.Forbidden,
-            "API permits fleet functions and blocks financial and administrative access for the fleet manager");
-        check(await GetStatus(financeHttp, "api/movimentacoes") == HttpStatusCode.OK &&
-            await GetStatus(financeHttp, "api/veiculos") == HttpStatusCode.Forbidden &&
-            await GetStatus(financeHttp, "api/authorization/groups") == HttpStatusCode.Forbidden,
-            "API permits finance and blocks fleet and administrative access for the finance account");
-        check(await GetStatus(driverHttp, "api/viagens") == HttpStatusCode.OK &&
-            await GetStatus(driverHttp, "api/movimentacoes") == HttpStatusCode.Forbidden &&
-            await GetStatus(driverHttp, "api/authorization/modules") == HttpStatusCode.Forbidden,
-            "API permits driver trips only within the granted operational module");
+        (string Path, bool Fleet, bool Finance, bool Driver)[] permissionMatrix =
+        [
+            ("api/authorization/users", false, false, false),
+            ("api/authorization/groups", false, false, false),
+            ("api/authorization/modules", false, false, false),
+            ("api/dashboard/logistica", true, false, false),
+            ("api/veiculos", true, false, false),
+            ("api/rotas", true, false, false),
+            ("api/manutencoes", true, false, false),
+            ("api/abastecimentos", true, false, false),
+            ("api/viagens", true, false, true),
+            ("api/movimentacoes/viagens", false, true, false),
+            ("api/movimentacoes", false, true, false),
+            ("api/dividas", false, true, false),
+            ("api/categorias", false, true, false),
+            ("api/formas-pagamento", false, true, false)
+        ];
+        foreach (var row in permissionMatrix)
+        {
+            var statuses = await Task.WhenAll(GetStatus(adminHttp, row.Path), GetStatus(fleetHttp, row.Path),
+                GetStatus(financeHttp, row.Path), GetStatus(driverHttp, row.Path),
+                GetStatus(pendingHttp, row.Path), GetStatus(anonymous, row.Path));
+            check(statuses.SequenceEqual([
+                HttpStatusCode.OK, Expected(row.Fleet), Expected(row.Finance), Expected(row.Driver),
+                HttpStatusCode.Forbidden, HttpStatusCode.Unauthorized
+            ]), $"Permission matrix for {row.Path}: {string.Join(", ", statuses)}");
+        }
 
         var module = await api.SaveModuleAsync(null, new(" admin_test ", "Teste de módulo", null), token);
         var editedModule = await api.SaveModuleAsync(module.Id, new(module.Code, "Teste de módulo editado", "Descrição", false), token);
@@ -102,6 +117,8 @@ internal static class AdministrationChecks
         using var response = await client.GetAsync(path);
         return response.StatusCode;
     }
+
+    private static HttpStatusCode Expected(bool allowed) => allowed ? HttpStatusCode.OK : HttpStatusCode.Forbidden;
 
     private sealed record Profile(string Status, IReadOnlyList<Module> Modules);
     private sealed record Module(string Code);

@@ -20,6 +20,8 @@ internal static class MovementSyncChecks
         await account.InitializeCatalogAsync();
         var category = new FinancialCategory(Guid.NewGuid(), $"Movimentos {user:N}", "Saída");
         await account.SaveCategoryAsync(category, create: true);
+        var payment = new FormaPagamentoDto(Guid.NewGuid(), $"Pagamento {user:N}", true);
+        await account.SavePaymentAsync(payment, create: true);
         var date = ValidacaoFinanceira.DataLocal(DateTime.UtcNow);
         var today = date.ToDateTime(TimeOnly.MinValue);
         var debt = new Debt(Guid.NewGuid(), $"Dívida baixa offline {user:N}", 3, 50m, new(2028, 1, 31), category.Id, null);
@@ -29,7 +31,7 @@ internal static class MovementSyncChecks
         await account.QueueSettlementAsync(provisional, date);
         var movement = new Transaction($"Lançamento sem duplicação {user:N}", category.Title, -25m, today)
         {
-            CategoryId = category.Id, DebtId = debt.Id, PaidAt = today,
+            CategoryId = category.Id, PaymentMethodId = payment.Id, DebtId = debt.Id, PaidAt = today,
             ReceiptPath = Path.Combine(account.ReceiptDirectory, "fixture.png")
         };
         await account.SaveMovementAsync(movement, create: true);
@@ -57,6 +59,19 @@ internal static class MovementSyncChecks
         await new MovementSynchronizer(new OutboxProcessor(database), offline).RunAsync(account, CancellationToken.None);
         check(attempted == 0 && (await account.PendingFinanceAsync()).Count(x => FleetStore.IsMovementKind(x.Kind)) == 3,
             "Queued movements and settlements wait for their unsynchronized debt and catalog");
+
+        var maintenance = new Maintenance("ABC-1234", "Revisão", today, 40m, "Pendente");
+        var generated = new MovimentacaoDto(Guid.NewGuid(), maintenance.Description,
+            TipoMovimentacao.Saida, maintenance.Cost, StatusLiquidacao.Pendente, date,
+            null, null, category.Id, payment.Id, null, null, null, maintenance.Id);
+        var financeOnly = FleetStore.ForAccount(database, Guid.NewGuid());
+        await financeOnly.LoadAsync();
+        await financeOnly.ApplyMovementPageAsync([generated], CancellationToken.None);
+        await account.CommitAsync(data => data.Maintenances.Add(maintenance), "maintenance-fixture");
+        await account.ApplyMovementPageAsync([generated], CancellationToken.None);
+        check(financeOnly.Ledger.Count(x => x.ManutencaoId == maintenance.Id) == 1 &&
+            account.Ledger.Count(x => x.Id == maintenance.Id || x.ManutencaoId == maintenance.Id) == 1,
+            "The server maintenance expense is visible to finance and counted once with a local maintenance");
 
         if (Environment.GetEnvironmentVariable("LOGTRACK_CATALOG_TEST_URL") is not { } url)
             return;
@@ -119,7 +134,8 @@ internal static class MovementSyncChecks
             "After a restart, retry updates the original movement, settles it, and keeps exactly one local row with its receipt");
 
         var normal = new MovementApiClient(http.SendAsync);
-        var command = new CriarMovimentacaoCommand(new($"Movimento concorrente {user:N}", TipoMovimentacao.Saida, 17.50m),
+        var command = new CriarMovimentacaoCommand(new($"Movimento concorrente {user:N}", TipoMovimentacao.Saida, 17.50m,
+            CategoriaId: category.Id, FormaPagamentoId: payment.Id),
             date, Id: Guid.NewGuid());
         var creates = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => normal.CreateAsync(command, token)));
         var target = remoteInstallments.Single(x => x.NumeroParcela == 2).Id;

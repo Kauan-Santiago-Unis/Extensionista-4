@@ -11,7 +11,7 @@ namespace Aplicativo.Api.Controllers;
 
 [ApiController]
 [Route("api/authorization")]
-[RequireModule("ADMINISTRACAO")]
+[RequireModule(AuthorizationCatalog.Administracao)]
 public sealed class AuthorizationController(
     LogTrackDbContext db,
     UserAuthorizationService users) : ControllerBase

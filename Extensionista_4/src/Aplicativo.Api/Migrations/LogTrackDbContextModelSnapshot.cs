@@ -71,6 +71,10 @@ namespace Aplicativo.Api.Migrations
                     b.Property<bool>("Ativo")
                         .HasColumnType("bit");
 
+                    b.Property<string>("CodigoSistema")
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
                     b.Property<string>("Tipo")
                         .IsRequired()
                         .HasMaxLength(20)
@@ -82,6 +86,10 @@ namespace Aplicativo.Api.Migrations
                         .HasColumnType("nvarchar(120)");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("CodigoSistema")
+                        .IsUnique()
+                        .HasFilter("[CodigoSistema] IS NOT NULL");
 
                     b.HasIndex("Titulo")
                         .IsUnique();
@@ -249,6 +257,9 @@ namespace Aplicativo.Api.Migrations
                     b.Property<Guid?>("FormaPagamentoId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<Guid?>("ManutencaoId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<int?>("NumeroParcela")
                         .HasColumnType("int");
 
@@ -278,6 +289,10 @@ namespace Aplicativo.Api.Migrations
                     b.HasIndex("DataLiquidacao");
 
                     b.HasIndex("FormaPagamentoId");
+
+                    b.HasIndex("ManutencaoId")
+                        .IsUnique()
+                        .HasFilter("[ManutencaoId] IS NOT NULL");
 
                     b.HasIndex("ViagemId");
 
@@ -423,7 +438,7 @@ namespace Aplicativo.Api.Migrations
 
                     b.ToTable("Viagem", null, t =>
                         {
-                            t.HasCheckConstraint("CK_Viagem_Encerramento", "([Status] = 'EmAndamento' AND [FinalizadaEmUtc] IS NULL AND [HodometroFinalKm] IS NULL)\nOR ([Status] = 'Concluida' AND [FinalizadaEmUtc] IS NOT NULL AND [FinalizadaEmUtc] >= [IniciadaEmUtc]\n    AND [HodometroFinalKm] IS NOT NULL AND [HodometroFinalKm] > [HodometroInicialKm])");
+                            t.HasCheckConstraint("CK_Viagem_Encerramento", "([Status] = 'EmAndamento' AND [FinalizadaEmUtc] IS NULL AND [HodometroFinalKm] IS NULL)\r\nOR ([Status] = 'Concluida' AND [FinalizadaEmUtc] IS NOT NULL AND [FinalizadaEmUtc] >= [IniciadaEmUtc]\r\n    AND [HodometroFinalKm] IS NOT NULL AND [HodometroFinalKm] > [HodometroInicialKm])");
 
                             t.HasCheckConstraint("CK_Viagem_HodometroInicial", "[HodometroInicialKm] >= 0");
                         });
@@ -641,6 +656,11 @@ namespace Aplicativo.Api.Migrations
                         .HasForeignKey("FormaPagamentoId")
                         .OnDelete(DeleteBehavior.Restrict);
 
+                    b.HasOne("Aplicativo.Core.Domain.Model.Manutencao", "Manutencao")
+                        .WithOne()
+                        .HasForeignKey("Aplicativo.Core.Domain.Model.Movimentacao", "ManutencaoId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("Aplicativo.Core.Domain.Model.Viagem", "Viagem")
                         .WithMany()
                         .HasForeignKey("ViagemId")
@@ -651,6 +671,8 @@ namespace Aplicativo.Api.Migrations
                     b.Navigation("Divida");
 
                     b.Navigation("FormaPagamento");
+
+                    b.Navigation("Manutencao");
 
                     b.Navigation("Viagem");
                 });

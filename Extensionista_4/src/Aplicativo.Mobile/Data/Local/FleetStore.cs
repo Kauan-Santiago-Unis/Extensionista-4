@@ -47,11 +47,13 @@ public partial class FleetStore
                 {
                     throw new IOException("Banco local inválido; conteúdo preservado.", ex);
                 }
-                return;
             }
-
-            Data = await CreateInitialDataAsync();
-            await SaveAsync();
+            else
+            {
+                Data = await CreateInitialDataAsync();
+                await SaveAsync();
+            }
+            await LoadReadModelsAsync();
         }
         finally
         {
@@ -126,9 +128,16 @@ public partial class FleetStore
         }
     }
 
-    public IEnumerable<Transaction> Ledger => Data.Transactions
-        .Concat(Data.Refuelings.Select(x => new Transaction($"Abastecimento - {x.Plate}", "Combustível", -x.Cost, x.Date) { Id = x.Id, PaidAt = x.Date, TripId = x.TripId, Source = "Abastecimento" }))
-        .Concat(Data.Maintenances.Select(x => new Transaction($"Manutenção - {x.Plate}", "Manutenção", -x.Cost, x.Date) { Id = x.Id, Status = x.PaymentStatus, PaidAt = x.PaidAt, DueDate = x.DueDate, PaymentMethod = x.PaymentMethod, Source = "Manutenção" }));
+    public IEnumerable<Transaction> Ledger
+    {
+        get
+        {
+            var manutencoesLocais = Data.Maintenances.Select(x => x.Id).ToHashSet();
+            return Data.Transactions.Where(x => x.ManutencaoId is not Guid id || !manutencoesLocais.Contains(id))
+                .Concat(Data.Refuelings.Select(x => new Transaction($"Abastecimento - {x.Plate}", "Combustível", -x.Cost, x.Date) { Id = x.Id, PaidAt = x.Date, TripId = x.TripId, Source = "Abastecimento" }))
+                .Concat(Data.Maintenances.Select(x => new Transaction($"Manutenção - {x.Plate}", "Manutenção", -x.Cost, x.Date) { Id = x.Id, Status = x.PaymentStatus, PaidAt = x.PaidAt, DueDate = x.DueDate, PaymentMethod = x.PaymentMethod, Source = "Manutenção" }));
+        }
+    }
     public decimal Balance => Ledger.Where(x => x.Status == "Pago/Recebido").Sum(x => x.Amount);
     internal TripIndicators DashboardIndicators(DateTime from, DateTime through, bool includeFinancials) =>
         TripIndicators.Calculate(Data.Trips, Data.Routes, includeFinancials ? Ledger : [],

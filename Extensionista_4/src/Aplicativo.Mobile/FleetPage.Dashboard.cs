@@ -4,12 +4,14 @@ namespace Aplicativo.Mobile;
 public partial class FleetPage
 {
     private DateTime periodStart = new(DateTime.Today.Year, DateTime.Today.Month, 1), periodEnd = DateTime.Today;
+    private (DateOnly Start, DateOnly End) SelectedLogisticsPeriod =>
+        (DateOnly.FromDateTime(periodStart), DateOnly.FromDateTime(periodEnd));
     private int chartMonths = 6;
     private void Home()
     {
         Header($"Olá, {DisplayName.Split(' ')[0]}!");
         var showFinancials = Can("finance");
-        var showLogistics = Can("logistics") && Can("trips");
+        var showLogistics = store.IsDemo ? Can("logistics") && Can("trips") : Can("logisticsDashboard");
         if (showFinancials || showLogistics)
             PeriodFilter();
 
@@ -25,8 +27,6 @@ public partial class FleetPage
         tiles.Add(Metric("Saldo até o fim do período", Money(balance), balance >= 0 ? Green : Red), 0, 0);
         tiles.Add(Metric("A receber no período", Money(records.Where(x => x.Status == "Pendente" && x.Amount > 0 && x.DueDate.HasValue).Sum(x => x.Amount)), Green), 1, 0);
         tiles.Add(Metric("A pagar no período", Money(-records.Where(x => x.Status == "Pendente" && x.Amount < 0 && x.DueDate.HasValue).Sum(x => x.Amount)), Red), 0, 1);
-        if (showLogistics)
-            tiles.Add(Metric("Viagens ativas no período", store.Data.Trips.Count(t => t.StartedAt.Date <= periodEnd && (t.FinishedAt is null || t.FinishedAt.Value.Date >= periodStart)).ToString(), Blue), 1, 1);
         body.Add(tiles);
         if (showLogistics) LogisticsStats(includeFinancials: true);
         body.Add(Text("Fluxo de caixa mensal", 18, bold: true));
@@ -44,8 +44,31 @@ public partial class FleetPage
     }
     private void PeriodFilter()
     {
-        body.Add(Filters(["Este mês", "30 dias", "Ano atual"], "", value => { periodEnd = DateTime.Today; periodStart = value == "Este mês" ? new(DateTime.Today.Year, DateTime.Today.Month, 1) : value == "Ano atual" ? new(DateTime.Today.Year, 1, 1) : DateTime.Today.AddDays(-29); Render(); }));
+        body.Add(Filters(["Este mês", "30 dias", "Ano atual"], "", value =>
+        {
+            var today = DateTime.Today;
+            var start = value == "Este mês" ? new DateTime(today.Year, today.Month, 1)
+                : value == "Ano atual" ? new DateTime(today.Year, 1, 1) : today.AddDays(-29);
+            SetDashboardPeriod(start, today);
+        }));
         var from = new DatePicker { Date = periodStart, Format = "dd/MM/yyyy" }; var to = new DatePicker { Date = periodEnd, Format = "dd/MM/yyyy" };
-        body.Add(Card(Stack(Text("Período personalizado", 12, Muted), Row(from, to), Button("Aplicar período", async () => { if (from.Date is null || to.Date is null || from.Date > to.Date) { await DisplayAlertAsync("Período inválido", "A data inicial deve ser anterior ou igual à final.", "OK"); return; } periodStart = from.Date.Value.Date; periodEnd = to.Date.Value.Date; Render(); }, true))));
+        body.Add(Card(Stack(Text("Período personalizado", 12, Muted), Row(from, to), Button("Aplicar período", async () =>
+        {
+            if (from.Date is not DateTime start || to.Date is not DateTime end || start.Date > end.Date)
+            {
+                await DisplayAlertAsync("Período inválido", "A data inicial deve ser anterior ou igual à final.", "OK");
+                return;
+            }
+            SetDashboardPeriod(start, end);
+        }, true))));
+    }
+
+    private void SetDashboardPeriod(DateTime start, DateTime end)
+    {
+        periodStart = start.Date;
+        periodEnd = end.Date;
+        Render();
+        if (Can("logisticsDashboard"))
+            _ = SynchronizeWorkspaceAsync();
     }
 }

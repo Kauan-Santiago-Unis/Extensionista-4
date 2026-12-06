@@ -13,5 +13,7 @@ public sealed class CategoriaConfiguration : IEntityTypeConfiguration<Categoria>
         builder.Property(x => x.Titulo).HasMaxLength(120).IsRequired();
         builder.Property(x => x.Tipo).HasConversion<string>().HasMaxLength(20);
         builder.HasIndex(x => x.Titulo).IsUnique();
+        builder.Property(x => x.CodigoSistema).HasMaxLength(40);
+        builder.HasIndex(x => x.CodigoSistema).IsUnique();
     }
 }
