@@ -101,6 +101,12 @@ public sealed class ManutencaoService(LogTrackDbContext db)
             throw new ManutencaoInvalidaException("Selecione uma forma de pagamento ativa.");
         }
 
+        var categoriaId = await db.Categorias
+            .Where(x => x.CodigoSistema == Categoria.CodigoManutencao && x.Tipo == TipoMovimentacao.Saida)
+            .Select(x => (Guid?)x.Id)
+            .SingleOrDefaultAsync(cancellationToken)
+            ?? throw new InvalidOperationException("A categoria de sistema de manutenção não foi provisionada.");
+
         var manutencao = new Manutencao
         {
             Id = comando.Id ?? Guid.NewGuid(),
@@ -116,6 +122,19 @@ public sealed class ManutencaoService(LogTrackDbContext db)
         };
 
         db.Manutencoes.Add(manutencao);
+        db.Movimentacoes.Add(new Movimentacao
+        {
+            Manutencao = manutencao,
+            Descricao = manutencao.Descricao,
+            Tipo = TipoMovimentacao.Saida,
+            Valor = manutencao.Valor,
+            Status = manutencao.StatusPagamento,
+            DataLancamento = manutencao.DataManutencao,
+            DataVencimento = manutencao.DataVencimento,
+            DataLiquidacao = manutencao.DataPagamento,
+            CategoriaId = categoriaId,
+            FormaPagamentoId = manutencao.FormaPagamentoId
+        });
         veiculo.Status = StatusVeiculo.EmManutencao;
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
@@ -159,16 +178,30 @@ public sealed class ManutencaoService(LogTrackDbContext db)
         Guid id, DateOnly dataPagamento, CancellationToken cancellationToken)
     {
         ValidarDataReal(dataPagamento, ValidacaoFinanceira.DataLocal(DateTime.UtcNow), "do pagamento");
-        await db.Manutencoes
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        var pagamentoRegistrado = await db.Manutencoes
             .Where(x => x.Id == id && x.StatusPagamento == StatusLiquidacao.Pendente)
             .ExecuteUpdateAsync(update => update
                 .SetProperty(x => x.DataPagamento, dataPagamento)
                 .SetProperty(x => x.StatusPagamento, StatusLiquidacao.Liquidado), cancellationToken);
 
+        if (pagamentoRegistrado == 1)
+        {
+            var agora = DateTime.UtcNow;
+            var saidasAtualizadas = await db.Movimentacoes
+                .Where(x => x.ManutencaoId == id)
+                .ExecuteUpdateAsync(update => update
+                    .SetProperty(x => x.Status, StatusLiquidacao.Liquidado)
+                    .SetProperty(x => x.DataLiquidacao, dataPagamento)
+                    .SetProperty(x => x.AtualizadoEmUtc, agora), cancellationToken);
+            if (saidasAtualizadas != 1)
+                throw new InvalidOperationException("A saída financeira vinculada à manutenção não foi encontrada.");
+        }
+
+        await transaction.CommitAsync(cancellationToken);
         var manutencao = await ObterAsync(id, cancellationToken);
         if (manutencao is not null && manutencao.DataPagamento != dataPagamento)
             throw new ConflitoCadastroException("O pagamento da manutenção já foi registrado em outra data.");
-
         return manutencao;
     }
 

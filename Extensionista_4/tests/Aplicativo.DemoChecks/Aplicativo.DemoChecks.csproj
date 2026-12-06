@@ -14,6 +14,7 @@
     <Compile Include="../../src/Aplicativo.Mobile/Services/Api/CatalogApiClient.cs" Link="Api/CatalogApiClient.cs" />
     <Compile Include="../../src/Aplicativo.Mobile/Services/Api/DebtApiClient.cs" Link="Api/DebtApiClient.cs" />
     <Compile Include="../../src/Aplicativo.Mobile/Services/Api/MovementApiClient.cs" Link="Api/MovementApiClient.cs" />
+    <Compile Include="../../src/Aplicativo.Mobile/Services/Api/LogisticsDashboardApiClient.cs" Link="Api/LogisticsDashboardApiClient.cs" />
     <Compile Include="../../src/Aplicativo.Mobile/Services/Api/VehicleApiClient.cs" Link="Api/VehicleApiClient.cs" />
     <Compile Include="../../src/Aplicativo.Mobile/Services/Api/MaintenanceApiClient.cs" Link="Api/MaintenanceApiClient.cs" />
     <Compile Include="../../src/Aplicativo.Mobile/Services/Api/RouteApiClient.cs" Link="Api/RouteApiClient.cs" />

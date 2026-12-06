@@ -137,6 +137,7 @@ await RouteSyncChecks.RunAsync(Check);
 await TripSyncChecks.RunAsync(Check);
 await FuelSyncChecks.RunAsync(Check);
 await DashboardChecks.RunAsync(Check);
+await WorkspaceReadChecks.RunAsync(Check);
 await AdministrationChecks.RunAsync(Check);
 Console.WriteLine($"{checks} checks passed.");
 

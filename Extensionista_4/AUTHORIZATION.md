@@ -72,7 +72,7 @@ No fluxo normal, a API cadastra novos usuários como `AguardandoAprovacao` e atu
 
 ## Bootstrap do primeiro administrador
 
-Na pasta `Extensionista_4` que contém `Extensionista_4.slnx`, configure o e-mail por User Secrets.
+Aplique as migrations conforme a seção [Banco e migration](#banco-e-migration). Na pasta `Extensionista_4` que contém `Extensionista_4.slnx`, configure o e-mail por User Secrets.
 
 ```powershell
 dotnet user-secrets set `
@@ -81,7 +81,7 @@ dotnet user-secrets set `
   --project ".\src\Aplicativo.Api\Aplicativo.Api.csproj"
 ```
 
-Durante o login, a API verifica as migrations pendentes e garante que o grupo `Administrador` tenha os módulos iniciais. Se o e-mail corresponder a `Bootstrap:AdminEmail`, o status estiver em `AguardandoAprovacao` e o usuário ainda estiver sem grupo, a API muda o status para `Ativo` e atribui o grupo `Administrador`.
+Se o e-mail verificado corresponder a `Bootstrap:AdminEmail`, a conta estiver em `AguardandoAprovacao` e ainda estiver sem grupo, a API ativa a conta e atribui o grupo `Administrador`. O grupo e seu acesso ao módulo `ADMINISTRACAO` devem estar ativos. Os demais usuários aguardam aprovação e atribuição de grupo.
 
 ## Autorização por módulo
 
@@ -126,6 +126,19 @@ Os endpoints abaixo exigem o módulo `ADMINISTRACAO`:
 
 Desativação é feita pelo campo `Ativo`; não há exclusão física para não perder histórico e os relacionamentos usam `DeleteBehavior.Restrict`.
 
+## Matriz de permissões
+
+| Consulta na API | Administrador | Gestor de Frota | Financeiro | Operador/Motorista |
+|---|---|---|---|---|
+| `GET /api/authorization/users` | 200 | 403 | 403 | 403 |
+| `GET /api/dashboard/logistica` | 200 | 200 | 403 | 403 |
+| `GET /api/veiculos`, `/api/rotas`, `/api/manutencoes`, `/api/abastecimentos` | 200 | 200 | 403 | 403 |
+| `GET /api/viagens` | 200, todas | 200, todas | 403 | 200, próprias |
+| `GET /api/movimentacoes/viagens` | 200 | 403 | 200 | 403 |
+| `GET /api/movimentacoes`, `/api/dividas`, `/api/categorias`, `/api/formas-pagamento` | 200 | 403 | 200 | 403 |
+
+No ambiente de entrega, entre com uma conta Google de cada perfil. Use o JWT retornado pela API em `Authorization: Bearer`, confirme os módulos em `GET /api/auth/me` e rode as consultas da tabela no Scalar de um ambiente de teste ou por um cliente HTTP via HTTPS. Sem JWT, todas retornam `401`. Com JWT de uma conta pendente, retornam `403`. Use dois motoristas com viagens distintas para confirmar que cada um só obtém as próprias.
+
 ## Banco e migration
 
 O modelo fica em `Aplicativo.Core/Models/AuthorizationModels.cs`. O `DbContext` e os mapeamentos Fluent ficam na API. A migration inicial está em `Aplicativo.Api/Migrations` e cria:
@@ -136,10 +149,14 @@ O modelo fica em `Aplicativo.Core/Models/AuthorizationModels.cs`. O `DbContext` 
 - `GrupoUsuarioModulo`;
 - chaves, índices únicos, FKs e chave composta da associação.
 
-Para aplicar as migrations manualmente, execute o comando na pasta que contém `Extensionista_4.slnx`.
+Para provisionar o esquema e os dados padrão, execute o comando na pasta que contém `Extensionista_4.slnx`, com a configuração do banco de destino. Para User Secrets de um ambiente local, selecione `Development`.
 
 ```powershell
+dotnet tool restore
+$env:ASPNETCORE_ENVIRONMENT = 'Development'
 dotnet ef database update `
   --project ".\src\Aplicativo.Api\Aplicativo.Api.csproj" `
   --startup-project ".\src\Aplicativo.Api\Aplicativo.Api.csproj"
 ```
+
+Em banco vazio, o resultado é de quatro grupos, dez módulos, vinte vínculos, sete categorias e quatro formas de pagamento. A migration insere os cadastros padrão ausentes e aplica a matriz a grupos criados durante o provisionamento. Os grupos preexistentes conservam seus vínculos, inclusive permissões revogadas. A reversão da migration de dados conserva os cadastros que já podem estar em uso.

@@ -1,3 +1,4 @@
+using Aplicativo.Api.Application.Query;
 using Aplicativo.Api.Application.Services;
 using Aplicativo.Api.Authorization;
 using Aplicativo.Api.Data.Context;
@@ -79,6 +80,7 @@ builder.Services.AddScoped<ManutencaoService>();
 builder.Services.AddScoped<RotaService>();
 builder.Services.AddScoped<ViagemService>();
 builder.Services.AddScoped<AbastecimentoService>();
+builder.Services.AddScoped<IndicadoresLogisticosQuery>();
 // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
 builder.Services.AddOpenApi();
 

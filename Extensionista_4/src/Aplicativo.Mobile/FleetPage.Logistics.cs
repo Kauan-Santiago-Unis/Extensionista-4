@@ -1,3 +1,4 @@
+using Aplicativo.Core.Application.DTO;
 using Aplicativo.Core.Common.Validation;
 using Aplicativo.Mobile.Data.Local;
 using Aplicativo.Mobile.Views;
@@ -128,53 +129,80 @@ public partial class FleetPage
     private void LogisticsStats(bool includeFinancials)
     {
         body.Add(Text("Eficiência logística", 20, Blue, true));
-        var indicators = store.DashboardIndicators(periodStart, periodEnd, includeFinancials);
-        if (indicators.Trips.Count == 0)
-        {
-            body.Add(Empty("Sem viagens concluídas com distância registrada neste período."));
-            return;
-        }
+        var (start, end) = SelectedLogisticsPeriod;
+        var cached = store.IsDemo ? null : store.CachedLogistics(start, end);
+        var report = cached ?? LocalLogistics(start, end, includeFinancials);
+        var showTripAmounts = cached is not null || includeFinancials;
+        if (!store.IsDemo && cached is null)
+            body.Add(Text("Indicadores do servidor ainda não sincronizados para este período.", 12, Muted));
 
         string Consumption(decimal? value) => value is decimal rate
             ? rate.ToString("N2", Br) + " km/L"
             : "Sem abastecimento em litros";
 
-        body.Add(Card(Stack(Text("Consumo médio estimado", 12, Muted),
-            Text(Consumption(indicators.AverageKmPerLiter), 18, Blue, true))));
-
-        if (includeFinancials)
+        body.Add(Row(
+            Card(Stack(Text("Viagens concluídas no período", 12, Muted), Text(report.ViagensConcluidas.ToString(Br), 18, Blue, true))),
+            Card(Stack(Text("Veículos em viagem", 12, Muted), Text(report.VeiculosEmViagem.ToString(Br), 18, Blue, true)))));
+        if (report.Viagens.Count == 0)
         {
-            body.Add(Text("Rotas por lucro acumulado", 16, bold: true));
-            if (indicators.RoutesByProfit.Count == 0)
-                body.Add(Empty("Vincule receitas ou despesas às viagens para calcular o resultado das rotas."));
-            foreach (var route in indicators.RoutesByProfit.Take(3))
-                body.Add(Card(Row(Text(route.Route), Text(Money(route.Profit), 16, route.Profit < 0 ? Red : Green))));
+            body.Add(Empty("Sem viagens concluídas com distância registrada neste período."));
+            return;
+        }
 
-            if (indicators.VehiclesByCost.Count > 0)
+        body.Add(Card(Stack(Text("Consumo médio estimado", 12, Muted),
+            Text(Consumption(report.ConsumoMedioKmPorLitro), 18, Blue, true))));
+
+        if (showTripAmounts)
+        {
+            if (report.RotaMaiorCusto is { } highest)
+                body.Add(Card(Stack(Text("Rota de maior custo", 12, Muted),
+                    Row(Text(highest.Rota, 16, bold: true), Text(Money(highest.CustoTotal), 16, Blue, true)))));
+            else
+                body.Add(Text("Nenhum custo vinculado às rotas do período.", 12, Muted));
+            body.Add(Text("Rotas por lucro acumulado", 16, bold: true));
+            if (report.RotasPorLucro.Count == 0)
+                body.Add(Empty("Vincule receitas ou despesas às viagens para calcular o resultado das rotas."));
+            foreach (var route in report.RotasPorLucro)
+                body.Add(Card(Row(Text(route.Rota), Text(Money(route.Lucro), 16, route.Lucro < 0 ? Red : Green))));
+
+            if (report.VeiculosPorCusto.Count > 0)
             {
                 body.Add(Text("Top 3 veículos por maior custo/km", 16, bold: true));
-                foreach (var vehicle in indicators.VehiclesByCost.Take(3))
-                    body.Add(Card(Row(Text(vehicle.Plate), Text(Money(vehicle.CostPerKm) + "/km", 16, Blue))));
+                foreach (var vehicle in report.VeiculosPorCusto)
+                    body.Add(Card(Row(Text(vehicle.Placa), Text(Money(vehicle.CustoPorKm) + "/km", 16, Blue))));
             }
         }
 
-        body.Add(Text(includeFinancials ? "Rentabilidade por viagem" : "Consumo por viagem", 16, bold: true));
-        foreach (var row in indicators.Trips)
+        body.Add(Text(showTripAmounts ? "Rentabilidade por viagem" : "Consumo por viagem", 16, bold: true));
+        foreach (var trip in report.Viagens)
         {
-            var trip = row.Trip;
-            var content = Stack(Text(row.Route, 15, bold: true),
-                Text($"{trip.Plate} • {trip.Distance} km • {trip.FinishedAt:dd/MM/yyyy}", 12, Muted));
-            if (includeFinancials)
+            var finalDate = ValidacaoFinanceira.DataLocal(trip.FinalizadaEmUtc.ToUniversalTime());
+            var content = Stack(Text(trip.Rota, 15, bold: true),
+                Text($"{trip.Placa} • {trip.DistanciaKm} km • {finalDate:dd/MM/yyyy}", 12, Muted));
+            if (showTripAmounts)
             {
-                content.Add(Text(row.Profit is decimal profit ? $"Resultado: {Money(profit)}" : "Sem lançamentos vinculados", 13));
-                content.Add(Text(row.CostPerKm is decimal cost ? $"Custo por km: {Money(cost)}" : "Sem despesas vinculadas", 13));
+                content.Add(Text(trip.Lucro is decimal profit ? $"Resultado: {Money(profit)}" : "Sem lançamentos vinculados", 13));
+                content.Add(Text(trip.CustoPorKm is decimal cost ? $"Custo por km: {Money(cost)}" : "Sem despesas vinculadas", 13));
             }
-            content.Add(Text($"Consumo estimado: {Consumption(row.KmPerLiter)}", 12, Muted));
+            content.Add(Text($"Consumo estimado: {Consumption(trip.ConsumoKmPorLitro)}", 12, Muted));
             body.Add(Card(content));
         }
 
         body.Add(Text("O período usa a data de conclusão da viagem. O consumo usa abastecimentos vinculados em litros e exclui GNV.", 11, Muted));
-        if (includeFinancials)
+        if (showTripAmounts)
             body.Add(Text("O resultado inclui receitas e despesas vinculadas, inclusive pendentes. O abastecimento vinculado entra como despesa.", 11, Muted));
+    }
+
+    private IndicadoresLogisticosDto LocalLogistics(DateOnly start, DateOnly end, bool includeFinancials)
+    {
+        var local = store.DashboardIndicators(periodStart, periodEnd, includeFinancials);
+        var activeVehicles = store.Data.Trips.Where(x => x.FinishedAt is null)
+            .Select(x => x.Plate).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+        return new(start, end, local.Trips.Count, activeVehicles, local.AverageKmPerLiter,
+            local.Trips.Select(x => new IndicadorViagemDto(x.Trip.Id, x.Trip.RouteId, x.Route, x.Trip.Plate,
+                x.Trip.FinishedAt!.Value.ToUniversalTime(), x.Trip.Distance, x.Profit, x.CostPerKm, x.KmPerLiter)).ToArray(),
+            local.RoutesByProfit.Take(3).Select(x => new RotaPorLucroDto(x.Route, x.Profit)).ToArray(),
+            local.VehiclesByCost.Take(3).Select(x => new VeiculoPorCustoDto(x.Plate, x.CostPerKm)).ToArray(),
+            local.HighestCostRoute is { } highest ? new(highest.RouteId, highest.Route, highest.Cost) : null);
     }
 }

@@ -26,6 +26,13 @@ internal sealed class MovementApiClient(Func<HttpRequestMessage, CancellationTok
         return response.IsSuccessStatusCode ? await ReadAsync<MovimentacaoDto[]>(response, token) : null;
     }
 
+    public async Task<ViagemFinanceiraDto[]?> ListTripsAsync(int page, CancellationToken token)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"{Route}/viagens?pagina={page}&tamanho={PageSize}");
+        using var response = await send(request, token);
+        return response.IsSuccessStatusCode ? await ReadAsync<ViagemFinanceiraDto[]>(response, token) : null;
+    }
+
     private async Task<(MovimentacaoDto?, int)> WriteAsync<T>(HttpMethod method, string route, T command, CancellationToken token)
     {
         using var request = new HttpRequestMessage(method, route) { Content = JsonContent.Create(command) };

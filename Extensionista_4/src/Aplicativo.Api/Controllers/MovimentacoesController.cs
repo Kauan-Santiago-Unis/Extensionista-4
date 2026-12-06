@@ -12,8 +12,15 @@ namespace Aplicativo.Api.Controllers;
 [ApiController]
 [Route("api/movimentacoes")]
 [RequireModule(AuthorizationCatalog.Financeiro)]
-public sealed class MovimentacoesController(MovimentacaoService service) : ControllerBase
+public sealed class MovimentacoesController(MovimentacaoService service, ViagemService viagens) : ControllerBase
 {
+    [HttpGet("viagens")]
+    public async Task<ActionResult<IReadOnlyList<ViagemFinanceiraDto>>> ListarViagens(
+        CancellationToken cancellationToken,
+        [FromQuery, Range(1, 10_000_000)] int pagina = 1,
+        [FromQuery, Range(1, 100)] int tamanho = 50) =>
+        Ok(await viagens.ListarParaFinanceiroAsync(pagina, tamanho, cancellationToken));
+
     [HttpGet]
     public async Task<ActionResult<IReadOnlyList<MovimentacaoDto>>> Listar(
         CancellationToken cancellationToken,

@@ -15,7 +15,8 @@ public sealed class MovimentacaoService(LogTrackDbContext db)
 {
     private static readonly Expression<Func<Movimentacao, MovimentacaoDto>> Projetar = x => new(
         x.Id, x.Descricao, x.Tipo, x.Valor, x.Status, x.DataLancamento, x.DataVencimento,
-        x.DataLiquidacao, x.CategoriaId, x.FormaPagamentoId, x.ViagemId, x.DividaId, x.NumeroParcela);
+        x.DataLiquidacao, x.CategoriaId, x.FormaPagamentoId, x.ViagemId, x.DividaId, x.NumeroParcela,
+        x.ManutencaoId);
     internal static readonly Func<Movimentacao, MovimentacaoDto> ParaDto = Projetar.Compile();
 
     public async Task<IReadOnlyList<MovimentacaoDto>> ListarAsync(
@@ -52,6 +53,7 @@ public sealed class MovimentacaoService(LogTrackDbContext db)
     {
         if (comando.Id == Guid.Empty)
             throw new MovimentacaoInvalidaException("Informe um identificador válido.");
+        ValidarCatalogosObrigatorios(comando.Lancamento);
 
         if (comando.Id is not Guid id)
             return await CadastrarAsync(Guid.NewGuid(), comando, cancellationToken);
@@ -74,6 +76,8 @@ public sealed class MovimentacaoService(LogTrackDbContext db)
 
     private static MovimentacaoDto ConfirmarLancamento(MovimentacaoDto movimentacao)
     {
+        if (movimentacao.ManutencaoId.HasValue)
+            throw new ConflitoCadastroException("O identificador já pertence à saída de uma manutenção.");
         if (movimentacao.NumeroParcela.HasValue)
             throw new ConflitoCadastroException("O identificador já pertence a uma parcela de dívida.");
         return movimentacao;
@@ -112,9 +116,12 @@ public sealed class MovimentacaoService(LogTrackDbContext db)
         var movimentacao = await db.Movimentacoes.FindAsync([id], cancellationToken);
         if (movimentacao is null)
             return null;
+        if (movimentacao.ManutencaoId.HasValue)
+            throw new ConflitoCadastroException("Os dados da saída são controlados pela manutenção vinculada.");
         if (movimentacao.NumeroParcela.HasValue)
             throw new ConflitoCadastroException("Os dados da parcela são controlados pela dívida vinculada.");
 
+        ValidarCatalogosObrigatorios(comando);
         await AplicarLancamentoAsync(movimentacao, comando, cancellationToken);
         movimentacao.AtualizadoEmUtc = DateTime.UtcNow;
         await db.SaveChangesAsync(cancellationToken);
@@ -128,16 +135,26 @@ public sealed class MovimentacaoService(LogTrackDbContext db)
         ValidarDataReal(dataLiquidacao, Hoje(), "liquidação");
         var agora = DateTime.UtcNow;
         await db.Movimentacoes
-            .Where(x => x.Id == id && x.Status == StatusLiquidacao.Pendente)
+            .Where(x => x.Id == id && x.ManutencaoId == null && x.Status == StatusLiquidacao.Pendente)
             .ExecuteUpdateAsync(update => update
                 .SetProperty(x => x.Status, StatusLiquidacao.Liquidado)
                 .SetProperty(x => x.DataLiquidacao, dataLiquidacao)
                 .SetProperty(x => x.AtualizadoEmUtc, agora), cancellationToken);
 
         var movimentacao = await ObterAsync(id, cancellationToken);
+        if (movimentacao?.ManutencaoId is not null)
+            throw new ConflitoCadastroException("Registre o pagamento na manutenção vinculada.");
         if (movimentacao is not null && movimentacao.DataLiquidacao != dataLiquidacao)
             throw new ConflitoCadastroException("A movimentação já foi liquidada em outra data.");
         return movimentacao;
+    }
+
+    private static void ValidarCatalogosObrigatorios(SalvarMovimentacaoCommand comando)
+    {
+        if (comando.CategoriaId is not Guid categoriaId || categoriaId == Guid.Empty)
+            throw new MovimentacaoInvalidaException("Informe a categoria da movimentação.");
+        if (comando.FormaPagamentoId is not Guid pagamentoId || pagamentoId == Guid.Empty)
+            throw new MovimentacaoInvalidaException("Informe a forma de pagamento da movimentação.");
     }
 
     private async Task AplicarLancamentoAsync(

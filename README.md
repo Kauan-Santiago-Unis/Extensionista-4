@@ -6,11 +6,21 @@ Aplicativo multiplataforma para controle financeiro e gerenciamento de frota log
 
 O LogTrack centraliza a operação da frota e o controle financeiro.
 
-- veículos e informações da frota;
-- viagens, rotas, hodômetro e manutenção;
-- receitas, despesas, categorias e formas de pagamento;
-- custos operacionais e indicadores financeiros;
-- sincronização dos dados quando o dispositivo voltar a ter conexão.
+- Cadastro de veículos, rotas, viagens, abastecimentos e manutenção.
+- Controle de receitas, despesas, dívidas, categorias e formas de pagamento.
+- Indicadores de consumo, rentabilidade, custo por quilômetro e custo acumulado por rota.
+- Operação offline com sincronização ao recuperar a conexão.
+
+## Fluxos disponíveis
+
+| Perfil | Fluxo |
+|---|---|
+| Administrador | Aprova usuários, atribui grupos e configura módulos. |
+| Gestor de Frota | Gerencia a frota e consulta indicadores de viagens, rankings e a rota de maior custo. Seu perfil padrão mantém o caixa bloqueado na API. |
+| Financeiro | Consulta o caixa, acompanha as despesas de manutenção e vincula fretes ou despesas a viagens. A lista de viagens já sincronizada fica disponível offline. |
+| Operador/Motorista | Abre e encerra as próprias viagens, registra o hodômetro e sincroniza as operações na reconexão. |
+
+A API cria **uma saída de caixa por manutenção** e liquida essa mesma saída quando o pagamento é registrado. Reenvios usam o vínculo persistido para evitar duplicatas. Lançamentos manuais exigem categoria e forma de pagamento.
 
 ## Stack tecnológica
 
@@ -108,6 +118,8 @@ O Mobile lê e grava os dados de negócio no SQLite. As operações feitas offli
 - O app sincroniza categorias, formas de pagamento, movimentações, dívidas, veículos, manutenções, rotas, viagens e abastecimentos.
 - Falhas de rede mantêm as operações pendentes. O app retoma o envio e usa identificadores das operações para evitar duplicatas.
 - Cada conta tem seus próprios dados locais. Os dados de demonstração ficam no dispositivo e são excluídos da sincronização.
+- O Financeiro sincroniza o seletor de viagens por `GET /api/movimentacoes/viagens`. O app envia o ID da viagem junto com o lançamento quando a conexão retorna.
+- O Gestor de Frota recebe os indicadores por `GET /api/dashboard/logistica`. O app guarda os relatórios por conta e período para consulta offline. A API calcula a rota de maior custo somando despesas e abastecimentos vinculados às viagens concluídas no período.
 - O JWT e a sessão ficam no `SecureStorage`.
 
 ### SQLite local
@@ -177,25 +189,27 @@ Use uma chave JWT aleatória com pelo menos 32 bytes em UTF-8. Informe o servido
 
 ### Banco e autorização
 
-A API utiliza Entity Framework Core com SQL Server. A primeira autenticação executa a migration pendente e cria o grupo `Administrador` e o catálogo inicial de módulos. O usuário cujo e-mail estiver em `Bootstrap:AdminEmail` será aprovado somente quando estiver em `AguardandoAprovacao` e ainda não possuir grupo.
-
-Para aplicar a migration manualmente:
+Aplique as migrations antes de iniciar a API. Em um banco novo, o comando cria o esquema, os quatro grupos padrão com seus módulos e os catálogos financeiros. Em um banco existente, a migration preserva os cadastros e os vínculos de permissões já configurados.
 
 ```powershell
+dotnet tool restore
+$env:ASPNETCORE_ENVIRONMENT = 'Development'
 dotnet ef database update `
   --project ".\src\Aplicativo.Api\Aplicativo.Api.csproj" `
   --startup-project ".\src\Aplicativo.Api\Aplicativo.Api.csproj"
 ```
 
-Após aplicar as migrations em um banco novo, execute o [script de catálogos financeiros padrão](scripts/CadastrarCatalogosFinanceirosPadrao.sql) no banco LogTrack. O script cadastra as categorias e formas de pagamento iniciais e pode ser repetido sem alterar os registros existentes.
+Para executar em outro ambiente, use a conexão e a configuração desse ambiente. Repetir o comando na mesma versão mantém os dados e as permissões. Os scripts SQL da pasta `scripts` são auxiliares para operações manuais.
+
+Em banco novo, entre com o e-mail Google configurado em `Bootstrap:AdminEmail` para ativar o primeiro administrador. As demais contas devem entrar uma vez e aguardar aprovação e atribuição de grupo no app ou pela API administrativa. Consulte a [matriz de permissões e o roteiro de validação](Extensionista_4/AUTHORIZATION.md#matriz-de-permissões).
 
 O endpoint `GET /api/auth/me` retorna o status atual, o grupo atual e os módulos ativos. A API também possui a policy reutilizável `[RequireModule("FROTA")]`; a autorização consulta o banco, portanto alterações de grupo/módulo não ficam presas ao conteúdo de um JWT antigo.
 
 ## Executando no Visual Studio
 
 1. Abra [Extensionista_4.slnx](Extensionista_4/Extensionista_4.slnx).
-2. Selecione `FullStack - Android` para testar no Android ou `FullStack - Windows` para testar no Windows. Os dois perfis iniciam a API com IIS Express.
-3. No Android, selecione seu emulador ou dispositivo como destino do Mobile. O perfil vem configurado com `Medium Phone API 36.0 SSD`. Se esse AVD não estiver disponível na sua máquina, escolha um destino Android instalado.
+2. Selecione `FullStack - Android` para testar no emulador Android ou `FullStack - Windows` para testar no Windows. Os dois perfis iniciam a API com IIS Express.
+3. No Android, use o AVD `Medium Phone API 36.0 SSD` ou outro emulador instalado. O app usa `10.0.2.2` para chegar à API no computador host. O teste em um aparelho físico requer um APK assinado e um endereço HTTPS acessível pelo aparelho.
 4. No Windows, use o destino `Windows Machine`.
 
 Com o IIS Express, a documentação Scalar fica disponível em:
@@ -210,33 +224,26 @@ Quando a API for executada pelo perfil de projeto, a URL HTTPS padrão é:
 https://localhost:7240/scalar/v1
 ```
 
-## Verificação rápida
+## Roteiro de homologação
 
-- API inicia sem erro de configuração de JWT.
-- Scalar abre e lista os endpoints.
-- Login Google funciona no Android.
-- Login Google funciona no Windows.
-- O JWT é salvo no `SecureStorage`.
-- As migrations de autorização e de negócio estão aplicadas no SQL Server configurado.
-- `/api/auth/me` retorna status, grupo e módulos atuais.
-- O banco SQLite é criado na primeira utilização do `LocalDatabase`.
-- Dados locais continuam acessíveis sem conexão.
+1. Aplique as migrations, abra o Scalar e confira o grupo e os módulos retornados por `GET /api/auth/me` com um usuário autenticado.
+2. No perfil Financeiro, sincronize o catálogo de viagens. Desligue a rede, registre um frete com viagem, categoria e forma de pagamento e confira o status de sincronização. Religue a rede e confirme que a API recebeu um único lançamento com o vínculo correto.
+3. No perfil Gestor de Frota, consulte um período com viagens concluídas. Confira o valor da rota de maior custo no dashboard e confirme que a API retorna `403` em `GET /api/movimentacoes` para esse perfil.
+4. Registre e pague uma manutenção. Confira no Financeiro que a mesma saída passou de pendente para liquidada. Repita a sincronização e confirme que a saída continua única.
 
 ## Testes automatizados
 
-Execute na raiz do repositório, onde fica este README. A suíte `Aplicativo.DemoChecks` tem 95 verificações, incluindo persistência no SQLite, fila de sincronização, permissões e indicadores.
+Execute na raiz do repositório. A suíte `Aplicativo.DemoChecks` tem 103 verificações locais, incluindo SQLite, reenvio da fila, seletor offline, permissões e indicadores por período.
 
 ```powershell
 dotnet run --project ".\Extensionista_4\tests\Aplicativo.DemoChecks\Aplicativo.DemoChecks.csproj"
 ```
 
-## Estado atual
+## Estado da validação
 
-- **API** — endpoints, serviços e persistência para categorias, formas de pagamento, movimentações, dívidas, veículos, manutenções, rotas, viagens e abastecimentos. O esquema usa mappings do EF Core e migrations no SQL Server.
-- **Aplicativo** — integração offline-first com SQLite e sincronização dos nove módulos. A demonstração e as contas autenticadas têm espaços de dados locais separados.
-- **Administração** — aprovação de usuários, gestão de grupos e atribuição de módulos no app. A API valida as permissões. O app monta a navegação conforme os módulos disponíveis e abre diretamente em Viagens para o perfil de motorista.
-- **Dashboard** — rentabilidade por viagem, custo por quilômetro, rota mais lucrativa e consumo médio calculados a partir dos dados locais, atualizados pela sincronização.
-- **Autenticação** — login Google e JWT próprio do LogTrack. A configuração para iOS e Mac Catalyst segue pendente.
+- **API:** migrations verificadas em bancos de teste e permissões dos quatro perfis conferidas via HTTPS. A validação do login Google na API usou uma conta real com os perfis atribuídos temporariamente.
+- **Android:** frete offline com viagem vinculada, sincronização sem duplicata e dashboard do Gestor com caixa bloqueado verificados no emulador, com sessões de teste e SQL Server isolado.
+- **Próxima homologação:** instalar um APK assinado em um Android físico, validar o login Google no aparelho e repetir os fluxos do Financeiro e do Gestor. iOS e Mac Catalyst ainda precisam de configuração OAuth para teste.
 
 ## Documentos relacionados
 

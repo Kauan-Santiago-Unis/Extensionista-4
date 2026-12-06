@@ -20,3 +20,6 @@ public sealed record ViagemDto(
 {
     public int? DistanciaKm => HodometroFinalKm - HodometroInicialKm;
 }
+
+public sealed record ViagemFinanceiraDto(
+    Guid Id, string Placa, string Origem, string Destino, DateTime IniciadaEmUtc);

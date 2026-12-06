@@ -62,7 +62,7 @@ internal static class DashboardChecks
         [
             new(Guid.NewGuid(), "Frete remoto", TipoMovimentacao.Entrada, 400, StatusLiquidacao.Liquidado,
                 date, null, date, null, null, remoteId, null, null),
-            new(Guid.NewGuid(), "Prejuízo", TipoMovimentacao.Saida, 30, StatusLiquidacao.Pendente,
+            new(Guid.NewGuid(), "Prejuízo", TipoMovimentacao.Saida, 430, StatusLiquidacao.Pendente,
                 date, null, null, null, null, lossId, null, null)
         ], token);
 
@@ -72,13 +72,16 @@ internal static class DashboardChecks
         check(merged.Trips.Count == 4 && merged.Trips.All(x => x.Trip.Id != previousId) &&
             merged.Trips.Single(x => x.Trip.Id == remoteId) is { Profit: 220, CostPerKm: 0.6m, KmPerLiter: 10 },
             "Synced trips and postings change persisted metrics; completion date controls the period and replay does not duplicate fuel");
-        check(merged.RoutesByProfit is [{ Route: "Alfa → Beta", Profit: 520 }, { Route: "Gama → Delta", Profit: -30 }] &&
+        check(merged.RoutesByProfit is [{ Route: "Alfa → Beta", Profit: 520 }, { Route: "Gama → Delta", Profit: -430 }] &&
             merged.AverageKmPerLiter == 8 && merged.Trips.Single(x => x.Trip.Id == emptyId) is
                 { Profit: null, CostPerKm: null, KmPerLiter: null },
             "Routes rank by accumulated profit, including a loss, and fleet consumption is weighted by total liters");
+        check(merged.HighestCostRoute is { Route: "Gama → Delta", Cost: 430 } &&
+            merged.HighestCostRoute.RouteId == lossRouteId,
+            "Highest operating cost adds expenses by route independently of the profit ranking");
         var fleetOnly = store.DashboardIndicators(today, today, false);
         check(fleetOnly.Trips.All(x => x.Profit is null && x.CostPerKm is null) && fleetOnly.RoutesByProfit.Count == 0 &&
-            fleetOnly.VehiclesByCost.Count == 0 && fleetOnly.AverageKmPerLiter == 8,
+            fleetOnly.VehiclesByCost.Count == 0 && fleetOnly.HighestCostRoute is null && fleetOnly.AverageKmPerLiter == 8,
             "Logistics dashboard retains consumption without using cached financial data when access is withdrawn");
     }
 }

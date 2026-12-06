@@ -60,10 +60,11 @@ public sealed class CategoriaService(LogTrackDbContext db)
             return null;
 
         if (categoria.Tipo != comando.Tipo &&
-            (await db.Movimentacoes.AnyAsync(x => x.CategoriaId == id, cancellationToken) ||
+            (categoria.CodigoSistema is not null ||
+             await db.Movimentacoes.AnyAsync(x => x.CategoriaId == id, cancellationToken) ||
              await db.Dividas.AnyAsync(x => x.CategoriaId == id, cancellationToken)))
         {
-            throw new ConflitoCadastroException("O tipo de uma categoria vinculada a movimentações ou dívidas não pode ser alterado.");
+            throw new ConflitoCadastroException("O tipo de uma categoria usada pelo sistema ou vinculada a movimentações ou dívidas não pode ser alterado.");
         }
 
         categoria.Titulo = comando.Titulo.Trim();

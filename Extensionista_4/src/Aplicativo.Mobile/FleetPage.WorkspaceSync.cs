@@ -2,6 +2,7 @@ using System.Net;
 using Aplicativo.Mobile.Data.Local;
 using Aplicativo.Mobile.Services.Api;
 using Aplicativo.Mobile.Services.Sync;
+using Aplicativo.Mobile.Views;
 using static Aplicativo.Mobile.Views.Ui;
 
 namespace Aplicativo.Mobile;
@@ -73,6 +74,7 @@ public partial class FleetPage
         var localRoutes = workspace.Data.Routes.ToArray();
         var localTrips = workspace.Data.Trips.ToArray();
         var localFuel = workspace.Data.Refuelings.ToArray();
+        var logisticsChanged = false;
         try
         {
             syncRequestedAgain = false;
@@ -108,10 +110,23 @@ public partial class FleetPage
                 }
                 if (debts)
                 {
+                    if (await WorkspaceReadSynchronizer.FinanceTripsAsync(
+                            workspace, new MovementApiClient(SendReadForAccountAsync), token) &&
+                        ReferenceEquals(activeStore, workspace) && !token.IsCancellationRequested &&
+                        Navigation.ModalStack.LastOrDefault() is RecordForm form)
+                        form.RefreshFinanceTrips();
+
                     var debtSync = new DebtSynchronizer(outbox, new DebtApiClient(SendForAccountAsync));
                     await debtSync.RunAsync(workspace, token);
                     var movementSync = new MovementSynchronizer(outbox, new MovementApiClient(SendForAccountAsync));
                     await movementSync.RunAsync(workspace, token);
+                }
+                if (tab == 0 && Can("logisticsDashboard"))
+                {
+                    var (start, end) = SelectedLogisticsPeriod;
+                    logisticsChanged = await WorkspaceReadSynchronizer.LogisticsAsync(
+                        workspace, new LogisticsDashboardApiClient(SendReadForAccountAsync), start, end, token);
+                    logisticsChanged &= SelectedLogisticsPeriod == (start, end);
                 }
             }
 
@@ -146,7 +161,7 @@ public partial class FleetPage
         {
             workspaceSyncGate.Release();
             if (!token.IsCancellationRequested && tab == 0 && ReferenceEquals(activeStore, workspace) &&
-                (!localTrips.SequenceEqual(workspace.Data.Trips) ||
+                (logisticsChanged || !localTrips.SequenceEqual(workspace.Data.Trips) ||
                  !localRoutes.SequenceEqual(workspace.Data.Routes) ||
                  !localFuel.SequenceEqual(workspace.Data.Refuelings) ||
                  !localMovements.SequenceEqual(workspace.Data.Transactions) ||
@@ -154,6 +169,14 @@ public partial class FleetPage
                 Render();
             if (syncRequestedAgain)
                 _ = SynchronizeWorkspaceAsync();
+        }
+
+        async Task<HttpResponseMessage> SendReadForAccountAsync(HttpRequestMessage request, CancellationToken requestToken)
+        {
+            var response = await SendForAccountAsync(request, requestToken);
+            if (response.StatusCode == HttpStatusCode.Forbidden && ReferenceEquals(activeStore, workspace))
+                _ = RefreshAccessAsync();
+            return response;
         }
 
         async Task<HttpResponseMessage> SendForAccountAsync(HttpRequestMessage request, CancellationToken requestToken)
