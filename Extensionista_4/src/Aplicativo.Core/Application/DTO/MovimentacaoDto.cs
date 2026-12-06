@@ -16,4 +16,5 @@ public sealed record MovimentacaoDto(
     Guid? FormaPagamentoId,
     Guid? ViagemId,
     Guid? DividaId,
-    int? NumeroParcela);
+    int? NumeroParcela,
+    Guid? ManutencaoId = null);

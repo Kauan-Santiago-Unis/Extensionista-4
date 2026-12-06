@@ -33,7 +33,7 @@ public partial class FleetPage
                 content.Add(Button("Editar movimentação", () => OpenForm("transaction", x), true));
             var managedMaintenance = x.Source == "Manutenção" &&
                 store.Data.Maintenances.Any(m => m.Id == x.Id && m.VehicleId.HasValue);
-            if (x.Status == "Pendente" && (!managedMaintenance || Can("maintenance")))
+            if (x.Status == "Pendente" && x.ManutencaoId is null && (!managedMaintenance || Can("maintenance")))
                 content.Add(Button("Registrar pagamento/recebimento hoje", async () => await SettleAsync(x), true));
             if (managedMaintenance) AddMaintenanceSyncStatus(content, x.Id);
             if (FleetStore.IsApiMovement(x))

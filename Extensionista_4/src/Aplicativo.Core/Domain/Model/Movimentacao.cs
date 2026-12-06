@@ -24,4 +24,6 @@ public sealed class Movimentacao
     public int? NumeroParcela { get; set; }
     public Guid? ViagemId { get; set; }
     public Viagem? Viagem { get; set; }
+    public Guid? ManutencaoId { get; set; }
+    public Manutencao? Manutencao { get; set; }
 }

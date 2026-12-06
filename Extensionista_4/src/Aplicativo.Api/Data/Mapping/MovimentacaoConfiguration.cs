@@ -47,5 +47,10 @@ public sealed class MovimentacaoConfiguration : IEntityTypeConfiguration<Movimen
             .WithMany()
             .HasForeignKey(x => x.ViagemId)
             .OnDelete(DeleteBehavior.Restrict);
+
+        builder.HasOne(x => x.Manutencao)
+            .WithOne()
+            .HasForeignKey<Movimentacao>(x => x.ManutencaoId)
+            .OnDelete(DeleteBehavior.Restrict);
     }
 }

@@ -34,6 +34,7 @@ public sealed record Transaction(string Description, string Category, decimal Am
     public DateTime? PaidAt { get; init; }
     public Guid? TripId { get; init; }
     public Guid? DebtId { get; init; }
+    public Guid? ManutencaoId { get; init; }
     public int? InstallmentNumber { get; init; }
     public Guid? PaymentMethodId { get; init; }
     public string? ReceiptPath { get; init; }

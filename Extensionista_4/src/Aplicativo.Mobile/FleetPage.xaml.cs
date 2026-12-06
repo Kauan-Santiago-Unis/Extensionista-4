@@ -110,6 +110,8 @@ public partial class FleetPage : ContentPage
         {
             if (Navigation.ModalStack.LastOrDefault() is AdministrationPage admin)
                 admin.HideRestrictedData();
+            else if (Navigation.ModalStack.LastOrDefault() is RecordForm form)
+                form.RefreshFinanceTrips();
             accessRefreshGate.Release();
         }
     }

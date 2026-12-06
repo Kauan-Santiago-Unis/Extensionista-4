@@ -46,6 +46,17 @@ public sealed class ViagemService(LogTrackDbContext db)
             .Select(Projetar)
             .SingleOrDefaultAsync(cancellationToken);
 
+    public async Task<IReadOnlyList<ViagemFinanceiraDto>> ListarParaFinanceiroAsync(
+        int pagina, int tamanho, CancellationToken cancellationToken) =>
+        await db.Viagens.AsNoTracking()
+            .OrderByDescending(x => x.IniciadaEmUtc)
+            .ThenBy(x => x.Id)
+            .Skip((pagina - 1) * tamanho)
+            .Take(tamanho)
+            .Select(x => new ViagemFinanceiraDto(x.Id, x.Veiculo.Placa, x.Rota.Origem,
+                x.Rota.Destino, DateTime.SpecifyKind(x.IniciadaEmUtc, DateTimeKind.Utc)))
+            .ToArrayAsync(cancellationToken);
+
     public async Task<ViagemDto> AbrirAsync(AbrirViagemCommand comando, CancellationToken cancellationToken)
     {
         if (comando.Id == Guid.Empty)

@@ -15,6 +15,7 @@ public partial class FleetStore
     internal const string MovementPrefix = "finance:movement:";
     internal const string SettlementPrefix = "finance:settlement:";
     internal const string MovementSource = "Movimentação";
+    internal const string MaintenanceMovementSource = "Saída de manutenção";
 
     internal static bool IsApiMovement(Transaction item) => item.Source is MovementSource or DebtInstallmentSource;
     internal static bool IsMovementKind(string kind) =>
@@ -132,10 +133,12 @@ public partial class FleetStore
                         continue;
                     var exists = indexes.TryGetValue(item.Id, out var index);
                     var previous = exists ? data.Transactions[index] : null;
-                    if (previous is not null && previous.Source != MovementSource)
+                    var source = item.ManutencaoId.HasValue ? MaintenanceMovementSource : MovementSource;
+                    if (previous is not null && previous.Source != source)
                         continue;
-                    var movement = ProjectMovement(item, MovementSource, previous);
-                    movement = OverlaySettlement(movement, pending, SettlementKey(item.Id, null, null));
+                    var movement = ProjectMovement(item, source, previous);
+                    if (!item.ManutencaoId.HasValue)
+                        movement = OverlaySettlement(movement, pending, SettlementKey(item.Id, null, null));
                     if (exists) data.Transactions[index] = movement;
                     else
                     {
@@ -157,6 +160,7 @@ public partial class FleetStore
     {
         Id = item.Id,
         Source = source,
+        ManutencaoId = item.ManutencaoId,
         DebtId = item.DividaId,
         InstallmentNumber = item.NumeroParcela,
         CategoryId = item.CategoriaId,

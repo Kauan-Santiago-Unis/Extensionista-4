@@ -31,7 +31,18 @@ public partial class FleetPage
         panel.Add(Button("Sair", async () => await SignOutAsync(), true));
         panel.Padding = 28; panel.MaximumWidthRequest = 500; Root.Add(new ScrollView { Content = panel });
     }
-    private void Go(int index) { if (!TabAllowed(index)) { _ = DisplayAlertAsync("Acesso negado", "Este perfil não pode acessar este módulo.", "OK"); return; } tab = index; Render(); }
+    private void Go(int index)
+    {
+        if (!TabAllowed(index))
+        {
+            _ = DisplayAlertAsync("Acesso negado", "Este perfil não pode acessar este módulo.", "OK");
+            return;
+        }
+        tab = index;
+        Render();
+        if (index == 0 && Can("logisticsDashboard"))
+            _ = SynchronizeWorkspaceAsync();
+    }
     private void Profile()
     {
         Header("Perfil");
@@ -185,6 +196,9 @@ public partial class FleetPage
                 Render();
                 if (kind is "vehicle" or "maintenance" or "route" or "trip" or "fuel" or "category" or "payment" or "debt" or "transaction") _ = SynchronizeWorkspaceAsync();
             },
-            () => ReferenceEquals(activeStore, currentStore) && FormAllowed(kind), editing, Actor, tripOptions, managesFleet));
+            () => ReferenceEquals(activeStore, currentStore) && FormAllowed(kind), editing, Actor, tripOptions, managesFleet,
+            () => ReferenceEquals(activeStore, currentStore) && Can("trips")));
+        if (kind == "transaction" && !currentStore.IsDemo)
+            _ = SynchronizeWorkspaceAsync();
     }
 }

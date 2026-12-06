@@ -10,8 +10,8 @@ public sealed record SalvarMovimentacaoCommand(
     [EnumDataType(typeof(TipoMovimentacao))] TipoMovimentacao Tipo,
     decimal Valor,
     DateOnly? DataVencimento = null,
-    Guid? CategoriaId = null,
-    Guid? FormaPagamentoId = null,
+    [Required] Guid? CategoriaId = null,
+    [Required] Guid? FormaPagamentoId = null,
     Guid? ViagemId = null,
     Guid? DividaId = null);
 

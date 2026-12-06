@@ -32,21 +32,25 @@ internal sealed class RecordForm : ContentPage
     private List<FinancialCategory> categoryOptions = [];
     private List<FormaPagamentoDto> paymentOptions = [];
     private List<Guid> tripIds = [];
+    private Label? financeTripHint;
     private List<Guid> debtIds = [];
     private List<Vehicle> vehicleOptions = [];
     private List<RoutePlan> routeOptions = [];
     private List<DemoUser> driverOptions = [];
     private readonly OpcoesViagemDto? tripOptions;
     private readonly bool managesFleet;
+    private readonly Func<bool> canUseOperationalTrips;
     private bool IntegratedMovement => kind == "transaction" && !store.IsDemo &&
         (editing is not Transaction current || current.Source == FleetStore.MovementSource);
 
     public RecordForm(string kind, FleetStore store, Action refresh, Func<bool>? allowed = null, object? editing = null,
-        string actor = "admin", OpcoesViagemDto? tripOptions = null, bool managesFleet = false)
+        string actor = "admin", OpcoesViagemDto? tripOptions = null, bool managesFleet = false,
+        Func<bool>? canUseOperationalTrips = null)
     {
         this.kind = kind; this.store = store; this.refresh = refresh; this.allowed = allowed ?? (() => true); this.editing = editing; this.actor = actor;
         this.tripOptions = tripOptions;
         this.managesFleet = managesFleet;
+        this.canUseOperationalTrips = canUseOperationalTrips ?? (() => false);
         BackgroundColor = Ui.Background;
         var title = kind switch { "vehicle" => editing is null ? "Novo veículo" : "Editar veículo", "maintenance" => "Nova manutenção", "fuel" => "Novo abastecimento", "transaction" => editing is null ? "Nova movimentação" : "Editar movimentação", "route" => editing is null ? "Nova rota" : "Editar rota", "trip" => "Abrir viagem", "debt" => "Nova dívida", "category" => "Categoria", "payment" => "Forma de pagamento", "company" => "Dados da empresa", _ => "Meu perfil" };
         fields.Add(Row(Text(title, 22, bold: true), Button("Fechar", async () => await Navigation.PopModalAsync(), true)));
@@ -252,6 +256,15 @@ internal sealed class RecordForm : ContentPage
     }
     private void Trips(Guid? currentId = null)
     {
+        if (IntegratedMovement)
+        {
+            Choice("trip", "Vincular à viagem (opcional)", []);
+            financeTripHint = Text("", 12, Muted);
+            fields.Add(financeTripHint);
+            ShowFinanceTrips(currentId);
+            return;
+        }
+
         var trips = store.Data.Trips.ToList();
         tripIds = trips.Select(x => x.Id).ToList();
         var labels = trips.Select(TripLabel).ToList();
@@ -262,6 +275,54 @@ internal sealed class RecordForm : ContentPage
         }
         Choice("trip", "Vincular à viagem (opcional)", ["Sem vínculo", .. labels]);
         choices["trip"].SelectedIndex = currentId.HasValue ? tripIds.IndexOf(currentId.Value) + 1 : 0;
+    }
+
+    internal void RefreshFinanceTrips()
+    {
+        if (financeTripHint is not null)
+            ShowFinanceTrips(TripId);
+    }
+
+    private void ShowFinanceTrips(Guid? selectedId)
+    {
+        var picker = choices["trip"];
+        if (!allowed())
+        {
+            picker.IsEnabled = false;
+            picker.ItemsSource = null;
+            tripIds.Clear();
+            financeTripHint!.IsVisible = false;
+            return;
+        }
+
+        var options = (store.FinancialTrips ?? []).Select(x =>
+        {
+            var start = x.IniciadaEmUtc.ToLocalTime();
+            return (x.Id, Start: start, Label: $"{x.Placa} • {x.Origem} → {x.Destino} • {start:dd/MM HH:mm}");
+        });
+        if (canUseOperationalTrips())
+            options = options.Concat(store.Data.Trips.Select(x => (x.Id, Start: x.StartedAt, Label: TripLabel(x))));
+
+        var trips = options.DistinctBy(x => x.Id).OrderByDescending(x => x.Start).ThenBy(x => x.Id).ToArray();
+        var ids = trips.Select(x => x.Id).ToList();
+        var labels = trips.Select(x => x.Label).ToList();
+        if (selectedId is Guid id && !ids.Contains(id))
+        {
+            ids.Add(id);
+            labels.Add($"Viagem vinculada • {id.ToString()[..6]}");
+        }
+        picker.IsEnabled = true;
+        var items = new[] { "Sem vínculo" }.Concat(labels).ToArray();
+        if (picker.ItemsSource is not string[] previous || !previous.SequenceEqual(items) || !tripIds.SequenceEqual(ids))
+        {
+            tripIds = ids;
+            picker.ItemsSource = items;
+            picker.SelectedIndex = selectedId.HasValue ? tripIds.IndexOf(selectedId.Value) + 1 : 0;
+        }
+        financeTripHint!.Text = store.FinancialTrips is null
+            ? "Conecte-se para sincronizar as viagens disponíveis para vínculo."
+            : "Nenhuma viagem disponível para vínculo.";
+        financeTripHint.IsVisible = trips.Length == 0;
     }
 
     private void RefreshFuelTrips()
@@ -459,6 +520,8 @@ internal sealed class RecordForm : ContentPage
                     var cat = categoryIndex >= 0 ? categoryOptions[categoryIndex] : null;
                     var paymentIndex = choices["payment"].SelectedIndex - 1;
                     var payment = IntegratedMovement && paymentIndex >= 0 ? paymentOptions[paymentIndex] : null;
+                    if (IntegratedMovement && (cat is null || payment is null))
+                        throw new ArgumentException("Selecione a categoria e a forma de pagamento.");
                     var debtIndex = IntegratedMovement ? choices["debt"].SelectedIndex - 1 : -1;
                     var transaction = new Transaction(Value("description"), cat?.Title ?? "Sem categoria", Amount("cost") * (Selected("type") == "Saída" ? -1 : 1), editing is Transaction old ? old.Date : today)
                     { Id = editing is Transaction existing ? existing.Id : Guid.NewGuid(), CategoryId = cat?.Id, PaymentMethod = IntegratedMovement ? payment?.Nome ?? "Não informado" : Selected("payment"), PaymentMethodId = payment?.Id, Status = Selected("paymentStatus"), DueDate = dueDate, PaidAt = Selected("paymentStatus") == "Pago/Recebido" ? day : null, TripId = TripId, CreatedAt = editing is Transaction original ? original.CreatedAt : DateTime.UtcNow, UpdatedAt = editing is null ? null : DateTime.UtcNow, DebtId = IntegratedMovement ? debtIndex >= 0 ? debtIds[debtIndex] : null : (editing as Transaction)?.DebtId, ReceiptPath = receiptPath };
