@@ -209,9 +209,35 @@ internal sealed class RecordForm : ContentPage
     }
     private void Choice(string key, string title, string[] options)
     {
-        var picker = new Picker { Title = "Selecione uma opção", ItemsSource = options, TextColor = Ink, FontSize = 15 };
+        const string prompt = "Selecione uma opção";
+        var picker = new Picker
+        {
+            Title = prompt,
+            ItemsSource = options,
+            TextColor = Ink,
+            FontSize = 15,
+            HorizontalOptions = LayoutOptions.Fill
+        };
+        View control = picker;
+#if WINDOWS
+        picker.Title = null;
+        var hint = Text(prompt, 15, Color.FromArgb("#45556C"));
+        hint.Margin = new Thickness(12, 0, 32, 0);
+        hint.VerticalOptions = LayoutOptions.Center;
+        var openOptions = new TapGestureRecognizer();
+        openOptions.Tapped += (_, _) =>
+        {
+            picker.Focus();
+            picker.IsOpen = true;
+        };
+        hint.GestureRecognizers.Add(openOptions);
+        AutomationProperties.SetIsInAccessibleTree(hint, false);
+        hint.IsVisible = picker.SelectedIndex < 0;
+        picker.SelectedIndexChanged += (_, _) => hint.IsVisible = picker.SelectedIndex < 0;
+        control = new Grid { Children = { picker, hint } };
+#endif
         SemanticProperties.SetDescription(picker, title); choices[key] = picker;
-        fields.Add(Stack(Text(title, 13, bold: true), Card(picker, padding: new Thickness(10, 0))));
+        fields.Add(Stack(Text(title, 13, bold: true), Card(control, padding: new Thickness(16, 8))));
     }
     private void Vehicles(bool availableOnly = false, bool maintenanceReady = false)
     {

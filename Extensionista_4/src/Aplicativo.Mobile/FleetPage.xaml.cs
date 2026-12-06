@@ -251,17 +251,10 @@ public partial class FleetPage : ContentPage
         var title = Text("LogTrack", 32, Blue, true); title.HorizontalTextAlignment = TextAlignment.Center;
         var subtitle = Text("Gestão inteligente de frotas", 14, Muted); subtitle.HorizontalTextAlignment = TextAlignment.Center;
         var illustration = new Image { Source = "fleet_illustration.png", HeightRequest = 190, Aspect = Aspect.AspectFit };
-        var chooser = new Picker { Title = "Perfil da demonstração", ItemsSource = AccessPolicy.Roles, SelectedIndex = 0 };
         var googleButton = Button("Entrar com Google", async () => await SignInAsync(), true);
         googleButton.ImageSource = "google_logo.png";
         googleButton.ContentLayout = new Microsoft.Maui.Controls.Button.ButtonContentLayout(Microsoft.Maui.Controls.Button.ButtonContentLayout.ImagePosition.Left, 10);
-        var login = Stack(mark, title, subtitle, Card(illustration, Color.FromArgb("#DCEFF8")),
-            Text("Sua operação, em um só lugar.", 20, Blue, true),
-            Text("Acompanhe veículos, manutenções e resultados com mais clareza.", 14, Muted),
-            chooser,
-            Button("Entrar na demonstração", async () => await EnterDemoAsync(chooser.SelectedItem?.ToString() ?? "Operador/Motorista")),
-            googleButton,
-            Text("AMBIENTE DE DEMONSTRAÇÃO · DADOS LOCAIS", 10, Muted));
+        var login = Stack(mark, title, subtitle, Card(illustration, Color.FromArgb("#DCEFF8")), googleButton);
         login.Spacing = 20; login.Padding = new Thickness(28, 40);
         login.MaximumWidthRequest = 440; login.HorizontalOptions = LayoutOptions.Fill; login.VerticalOptions = LayoutOptions.Center;
         Root.Add(new ScrollView { Content = login });
@@ -275,7 +268,6 @@ public partial class FleetPage : ContentPage
         Root.RowDefinitions.Add(new RowDefinition(GridLength.Star));
         Root.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
         body = new VerticalStackLayout { Padding = new Thickness(20, 24, 20, 24), Spacing = 18, MaximumWidthRequest = 760, HorizontalOptions = LayoutOptions.Fill };
-        body.Add(Text(session is null ? $"DEMONSTRAÇÃO LOCAL • {role}" : $"USUÁRIO AUTENTICADO • {session.User.Group?.Name ?? "Sem grupo"}", 10, Muted, true));
         switch (tab) { case 0: Home(); break; case 1: Fleet(); break; case 2: Maintenances(); break; case 3: Fuel(); break; case 4: Finance(); break; case 5: Profile(); break; case 6: Trips(); break; case 7: Routes(); break; case 8: Categories(); break; case 9: Payments(); break; case 10: Debts(); break; case 11: Users(); break; }
         Root.Add(new ScrollView { Content = body }, 0, 0);
         UpdateNavigationBar();
