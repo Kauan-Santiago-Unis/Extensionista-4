@@ -12,16 +12,37 @@ public partial class FleetPage
         Header("Viagens", () => OpenForm("trip"));
         if (store.IsDemo)
             body.Add(Text("As viagens da demonstração ficam neste dispositivo.", 12, Muted));
-        if (Can("route")) body.Add(Button("Gerenciar rotas", () => Go(7), true));
+        var plateSearch = new SearchBar { Placeholder = "Buscar pela placa do veículo...", Text = tripPlateFilter, FontSize = 14, BackgroundColor = Colors.White, TextColor = Ink, PlaceholderColor = Muted };
+        plateSearch.TextChanged += (_, e) => { tripPlateFilter = e.NewTextValue ?? ""; PopulateTrips(); };
+        body.Add(plateSearch);
+        body.Add(Filters(["Todos", "Em andamento", "Concluída"], tripStatusFilter, value => { tripStatusFilter = value; Render(); }));
+        tripList = new VerticalStackLayout { Spacing = 12 };
+        body.Add(tripList);
+        PopulateTrips();
+    }
+
+    private void PopulateTrips()
+    {
+        tripList.Clear();
         var canSeeAll = store.IsDemo ? role != "Operador/Motorista" : Can("manageFleet");
-        var records = store.Data.Trips.Where(t => canSeeAll || t.DriverId == Actor).OrderByDescending(t => t.StartedAt).ToList();
+        var visibleTrips = store.Data.Trips.Where(t => canSeeAll || t.DriverId == Actor);
+        var plate = tripPlateFilter.Trim();
+        var records = visibleTrips
+            .Where(t => (tripStatusFilter == "Todos" || t.Status == tripStatusFilter) &&
+                (plate.Length == 0 || t.Plate.Contains(plate, StringComparison.OrdinalIgnoreCase)))
+            .OrderByDescending(t => t.StartedAt).ToList();
         foreach (var t in records)
         {
             var route = store.Data.Routes.FirstOrDefault(r => r.Id == t.RouteId);
+            var routeText = Text(t.RouteLabel ?? "Rota não encontrada", 13);
+            var stops = route is null ? t.RouteLabel?.Split(" → ", 2) : new[] { route.Origin, route.Destination };
+            if (stops is [var origin, var destination])
+                routeText = RouteHeading(origin, destination, 13);
+            var localStart = new DateTimeOffset(t.StartedAt).ToLocalTime();
             var content = Stack(Row(Text(t.Plate, 16, bold: true), Badge(t.Status)),
-                Text(route?.ToString() ?? t.RouteLabel ?? "Rota não encontrada", 13),
+                routeText,
                 Text($"Motorista: {t.DriverName ?? store.Data.Users.FirstOrDefault(u => u.Id == t.DriverId)?.Name}", 12, Muted),
-                Text($"Início: {t.InitialMileage} km • {t.StartedAt:dd/MM HH:mm}", 12));
+                Text($"Início: {localStart:dd/MM/yyyy HH:mm} • {t.InitialMileage} km", 12));
             if (t.FinalMileage is null) content.Add(Button("Fechar viagem", async () =>
             {
                 var input = await DisplayPromptAsync("Fechar viagem", "Hodômetro final (maior que o inicial)", "Concluir", "Cancelar", keyboard: Keyboard.Numeric);
@@ -42,19 +63,30 @@ public partial class FleetPage
             }
             else if (!store.IsDemo)
                 content.Add(Text("Somente neste dispositivo", 12, Muted));
-            body.Add(Card(content));
+            tripList.Add(Card(content));
         }
-        if (records.Count == 0) body.Add(Empty("Sem viagens para este perfil. Abra uma viagem com um veículo disponível."));
+        if (records.Count == 0)
+            tripList.Add(Empty(visibleTrips.Any()
+                ? "Nenhuma viagem corresponde aos filtros."
+                : "Sem viagens para este perfil. Abra uma viagem com um veículo disponível."));
     }
+    private static Label RouteHeading(string origin, string destination, double size, bool bold = false)
+    {
+        var label = Text("", size, bold: bold);
+        label.FormattedText = new FormattedString
+        {
+            Spans = { new Span { Text = origin }, new Span { Text = " → ", FontSize = 22, TextColor = Blue }, new Span { Text = destination } }
+        };
+        return label;
+    }
+
     private void Routes()
     {
         Header("Rotas", () => OpenForm("route"));
-        var backToTrips = TabAllowed(6);
-        body.Add(Button(backToTrips ? "Voltar às viagens" : "Voltar à frota", () => Go(backToTrips ? 6 : 1), true));
         foreach (var route in store.Data.Routes)
         {
-            var card = Stack(Text(route.ToString(), 16, bold: true),
-                Text($"Distância estimada: {route.EstimatedKm.ToString("0.###", Br)} km", 13, Muted));
+            var card = Stack(RouteHeading(route.Origin, route.Destination, 16, bold: true),
+                Text($"Distância estimada: {route.EstimatedKm.ToString("N2", Br)} km", 13, Muted));
             if (!store.IsDemo)
             {
                 AddSyncStatus(card, FleetStore.RoutePrefix + route.Id);
@@ -66,7 +98,7 @@ public partial class FleetPage
     }
     private void Maintenances()
     {
-        Header("Manutenções", () => OpenForm("maintenance")); body.Add(Button("Voltar à frota", () => Go(1), true));
+        Header("Manutenções", () => OpenForm("maintenance"));
         body.Add(Filters(["Todos", "Pendentes", "Concluídas"], maintenanceFilter, value => { maintenanceFilter = value; Render(); }));
         var records = store.Data.Maintenances.Where(m => maintenanceFilter == "Todos" || m.Status == (maintenanceFilter == "Pendentes" ? "Pendente" : "Concluída")).OrderByDescending(m => m.Date).ToList();
         foreach (var m in records)
@@ -108,11 +140,13 @@ public partial class FleetPage
     }
     private void Fuel()
     {
-        Header("Abastecimentos", () => OpenForm("fuel")); body.Add(Button("Voltar à frota", () => Go(1), true));
-        var liters = store.Data.Refuelings.Where(x => x.Fuel != "GNV").Sum(x => x.Liters);
-        var cubicMeters = store.Data.Refuelings.Where(x => x.Fuel == "GNV").Sum(x => x.Liters);
-        body.Add(Card(Stack(Text("Total pago", 12, Colors.White), Text(Money(store.Data.Refuelings.Sum(x => x.Cost)), 28, Colors.White, true),
-            Text($"{liters.ToString("0.###", Br)} litros • {cubicMeters.ToString("0.###", Br)} m³ GNV", 12, Colors.White)), Blue));
+        Header("Abastecimentos", () => OpenForm("fuel"));
+        var today = DateTime.Today;
+        var year = store.Data.Refuelings.Where(x => x.Date.Year == today.Year && x.Date.Date <= today).ToList();
+        var totals = new Grid { ColumnDefinitions = [new(GridLength.Star), new(GridLength.Star)], ColumnSpacing = 10 };
+        totals.Add(Card(Stack(Text("Pago no mês", 13, Muted), Text(Money(year.Where(x => x.Date.Month == today.Month).Sum(x => x.Cost)), 19, Blue, true))));
+        totals.Add(Card(Stack(Text($"Pago em {today.Year}", 13, Muted), Text(Money(year.Sum(x => x.Cost)), 19, Blue, true))), 1);
+        body.Add(totals);
         foreach (var item in store.Data.Refuelings.OrderByDescending(x => x.Date))
         {
             var unit = item.Fuel == "GNV" ? "m³" : "L";

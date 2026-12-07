@@ -66,23 +66,40 @@ public partial class FleetPage
         var endMonth = new DateTime(periodEnd.Year, periodEnd.Month, 1);
         var series = Enumerable.Range(0, Math.Min(monthCount, 240)).Select(i => endMonth.AddMonths(i - Math.Min(monthCount, 240) + 1)).Select(m => (Month: m, Income: store.Ledger.Where(x => x.Status == "Pago/Recebido" && x.ReferenceDate >= m && x.ReferenceDate < m.AddMonths(1) && x.Amount > 0).Sum(x => x.Amount), Expense: -store.Ledger.Where(x => x.Status == "Pago/Recebido" && x.ReferenceDate >= m && x.ReferenceDate < m.AddMonths(1) && x.Amount < 0).Sum(x => x.Amount))).ToList();
         var max = Math.Max(1m, series.Select(s => Math.Max(s.Income, s.Expense)).DefaultIfEmpty(1).Max());
-        foreach (var s in series) body.Add(Card(Stack(Button(s.Month.ToString("MMM/yyyy", Br), async () => await DisplayAlertAsync("Fluxo de caixa", $"Entradas: {Money(s.Income)}\nSaídas: {Money(s.Expense)}", "OK"), true), new ProgressBar { Progress = (double)(s.Income / max), ProgressColor = Green }, new ProgressBar { Progress = (double)(s.Expense / max), ProgressColor = Red })));
-        body.Add(Text("Verde: entradas • Vermelho: saídas. Toque no mês para ver valores. O gráfico termina no mês do filtro; a janela é escolhida acima (até 20 anos).", 11, Muted));
-        body.Add(Text("Despesas por categoria (período)", 18, bold: true));
-        var slices = records.Where(x => x.Status == "Pago/Recebido" && x.Amount < 0).GroupBy(x => x.Category).Select(g => (g.Key, -g.Sum(x => x.Amount))).ToArray();
-        if (slices.Length > 0) body.Add(new ExpenseChart(slices, async (label, amount) => await DisplayAlertAsync(label, Money(amount), "OK"))); else body.Add(Empty("Sem despesas pagas neste período."));
+        foreach (var s in series)
+            body.Add(Card(Stack(Text(s.Month.ToString("MMMM 'de' yyyy", Br), 16, Blue, true),
+                Row(Text("Entradas"), Text(Money(s.Income), 14, Green, true)),
+                new ProgressBar { Progress = (double)(s.Income / max), ProgressColor = Green },
+                Row(Text("Saídas"), Text(Money(s.Expense), 14, Red, true)),
+                new ProgressBar { Progress = (double)(s.Expense / max), ProgressColor = Red })));
+        var settled = records.Where(x => x.Status == "Pago/Recebido");
+        AddCategoryChart("Despesas", settled.Where(x => x.Amount < 0), "Sem despesas pagas neste período.");
+        AddCategoryChart("Entradas", settled.Where(x => x.Amount > 0), "Sem entradas recebidas neste período.");
+
+        void AddCategoryChart(string title, IEnumerable<Aplicativo.Core.Models.Transaction> movements, string emptyMessage)
+        {
+            body.Add(Text($"{title} por categoria (período)", 18, bold: true));
+            var slices = movements.GroupBy(x => x.Category).Select(g => (g.Key, Math.Abs(g.Sum(x => x.Amount)))).ToArray();
+            body.Add(slices.Length > 0 ? new ExpenseChart(slices, Money) : Empty(emptyMessage));
+        }
     }
+    private string periodChoice = "Este mês";
     private void PeriodFilter()
     {
-        body.Add(Filters(["Este mês", "30 dias", "Ano atual"], "", value =>
+        body.Add(Filters(["Este mês", "30 dias", "Ano atual", "Personalizado"], periodChoice, value =>
         {
+            periodChoice = value;
+            if (value == "Personalizado") { Render(); return; }
             var today = DateTime.Today;
             var start = value == "Este mês" ? new DateTime(today.Year, today.Month, 1)
                 : value == "Ano atual" ? new DateTime(today.Year, 1, 1) : today.AddDays(-29);
             SetDashboardPeriod(start, today);
         }));
-        var from = new DatePicker { Date = periodStart, Format = "dd/MM/yyyy" }; var to = new DatePicker { Date = periodEnd, Format = "dd/MM/yyyy" };
-        body.Add(Card(Stack(Text("Período personalizado", 12, Muted), Row(from, to), Button("Aplicar período", async () =>
+        if (periodChoice != "Personalizado") return;
+        var from = new DatePicker { Date = periodStart }; var to = new DatePicker { Date = periodEnd };
+        var dates = new Grid { ColumnDefinitions = [new(GridLength.Star), new(GridLength.Star)], ColumnSpacing = 8 };
+        dates.Add(Stack(Text("De", 12, Muted), from)); dates.Add(Stack(Text("Até", 12, Muted), to), 1);
+        body.Add(Card(Stack(Text("Período personalizado", 12, Muted), dates, Button("Aplicar período", async () =>
         {
             if (from.Date is not DateTime start || to.Date is not DateTime end || start.Date > end.Date)
             {

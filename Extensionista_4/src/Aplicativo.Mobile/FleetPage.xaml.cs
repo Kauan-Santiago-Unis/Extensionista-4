@@ -20,9 +20,11 @@ public partial class FleetPage : ContentPage
     private bool loaded;
     private int tab;
     private string vehicleFilter = "Todos", maintenanceFilter = "Todos", search = "";
+    private string tripStatusFilter = "Todos", tripPlateFilter = "";
     private DateTime month = new(DateTime.Today.Year, DateTime.Today.Month, 1);
     private VerticalStackLayout body = new();
     private VerticalStackLayout vehicleList = new();
+    private VerticalStackLayout tripList = new();
     private static string Money(decimal value) => value.ToString("C2", Br);
     private static string Date(DateTime value) => value.ToString("dd/MM/yyyy", Br);
 
@@ -74,9 +76,7 @@ public partial class FleetPage : ContentPage
         nextAccessRefresh = DateTime.UtcNow.AddSeconds(45);
         try
         {
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-            timeout.CancelAfter(TimeSpan.FromSeconds(8));
-            var confirmed = await authService.RefreshSessionAsync(timeout.Token);
+            var confirmed = await authService.RefreshSessionAsync(token);
             if (token.IsCancellationRequested || !ReferenceEquals(session, previous))
                 return;
 
@@ -170,12 +170,15 @@ public partial class FleetPage : ContentPage
         accountAccess = account is null ? null : GetAccountAccess(account);
         activeStore = workspace;
         role = selectedRole;
+        pageHistory.Clear();
         tab = initialTab;
         search = string.Empty;
         vehicleFilter = maintenanceFilter = "Todos";
         var today = DateTime.Today;
         month = periodStart = new DateTime(today.Year, today.Month, 1);
         periodEnd = today;
+        periodChoice = "Este mês";
+        reportsExpanded = false;
         chartMonths = 6;
         body = new VerticalStackLayout();
         vehicleList = new VerticalStackLayout();
@@ -196,7 +199,6 @@ public partial class FleetPage : ContentPage
     {
         if (signingIn) return;
         signingIn = true;
-        Root.IsEnabled = false;
         try
         {
             await EnterAccountAsync(await authService.SignInAsync());
@@ -212,7 +214,7 @@ public partial class FleetPage : ContentPage
         { await DisplayAlertAsync("Falha no login", LoginErrorMessage(ex), "Entendi"); }
         catch (Exception ex)
         { await DisplayAlertAsync("Falha no login", LoginErrorMessage(ex), "Entendi"); }
-        finally { signingIn = false; Root.IsEnabled = true; }
+        finally { signingIn = false; }
     }
 
     private static string LoginErrorMessage(Exception exception)
@@ -246,30 +248,54 @@ public partial class FleetPage : ContentPage
     private void Login()
     {
         Root.Clear(); Root.RowDefinitions.Clear();
-        var mark = Card(Icon("truck", Blue, 42), Color.FromArgb("#E8EEF7"));
+        var mark = Card(new Image { Source = "logo_logtrack.png", WidthRequest = 72, HeightRequest = 72, Aspect = Aspect.AspectFit }, Color.FromArgb("#05183F"));
         mark.HorizontalOptions = LayoutOptions.Center;
         var title = Text("LogTrack", 32, Blue, true); title.HorizontalTextAlignment = TextAlignment.Center;
         var subtitle = Text("Gestão inteligente de frotas", 14, Muted); subtitle.HorizontalTextAlignment = TextAlignment.Center;
         var illustration = new Image { Source = "fleet_illustration.png", HeightRequest = 190, Aspect = Aspect.AspectFit };
-        var googleButton = Button("Entrar com Google", async () => await SignInAsync(), true);
+        var spinner = new ActivityIndicator { Color = Blue, HeightRequest = 24 };
+        var progress = Stack(spinner, Text("Entrando…", 14, Blue, true));
+        progress.HorizontalOptions = LayoutOptions.Center;
+        progress.IsVisible = false;
+        Button googleButton = null!;
+        googleButton = Button("Entrar com Google", async () =>
+        {
+            if (signingIn) return;
+            googleButton.IsEnabled = false;
+            progress.IsVisible = spinner.IsRunning = true;
+            try { await SignInAsync(); }
+            finally { progress.IsVisible = spinner.IsRunning = false; googleButton.IsEnabled = true; }
+        }, true);
         googleButton.ImageSource = "google_logo.png";
         googleButton.ContentLayout = new Microsoft.Maui.Controls.Button.ButtonContentLayout(Microsoft.Maui.Controls.Button.ButtonContentLayout.ImagePosition.Left, 10);
-        var login = Stack(mark, title, subtitle, Card(illustration, Color.FromArgb("#DCEFF8")), googleButton);
+        var login = Stack(mark, title, subtitle, Card(illustration, Color.FromArgb("#DCEFF8")), googleButton, progress);
         login.Spacing = 20; login.Padding = new Thickness(28, 40);
         login.MaximumWidthRequest = 440; login.HorizontalOptions = LayoutOptions.Fill; login.VerticalOptions = LayoutOptions.Center;
         Root.Add(new ScrollView { Content = login });
     }
 
+    private ScrollView? dashboardScroll;
+
     private void Render()
     {
         if (session is not null && session.User.EffectiveStatus != "Ativo") { PendingApproval(); return; }
         if (!TabAllowed(tab)) tab = accountAccess?.StartTab ?? (role == "Operador/Motorista" ? 6 : 5);
+        if (tab == 0 && dashboardScroll?.Parent == Root && dashboardScroll.Content == body)
+        {
+            body.Clear();
+            Home();
+            UpdateNavigationBar();
+            return;
+        }
+        dashboardScroll = null;
         Root.Clear(); Root.RowDefinitions.Clear();
         Root.RowDefinitions.Add(new RowDefinition(GridLength.Star));
         Root.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
         body = new VerticalStackLayout { Padding = new Thickness(20, 24, 20, 24), Spacing = 18, MaximumWidthRequest = 760, HorizontalOptions = LayoutOptions.Fill };
         switch (tab) { case 0: Home(); break; case 1: Fleet(); break; case 2: Maintenances(); break; case 3: Fuel(); break; case 4: Finance(); break; case 5: Profile(); break; case 6: Trips(); break; case 7: Routes(); break; case 8: Categories(); break; case 9: Payments(); break; case 10: Debts(); break; case 11: Users(); break; }
-        Root.Add(new ScrollView { Content = body }, 0, 0);
+        var scroll = new ScrollView { Content = body };
+        if (tab == 0) dashboardScroll = scroll;
+        Root.Add(scroll, 0, 0);
         UpdateNavigationBar();
         Root.Add(navigationBar, 0, 1);
     }
@@ -277,29 +303,54 @@ public partial class FleetPage : ContentPage
     private void Header(string title, Action? add = null)
     {
         var label = Text(title, 24, bold: true); SemanticProperties.SetHeadingLevel(label, SemanticHeadingLevel.Level1);
-        body.Add(add is null ? label : Row(label, Button("+", add)));
+        View heading = tab != 0 && pageHistory.Any(TabAllowed) ? BackHeading(label, () => BackToPrevious()) : label;
+        if (add is null) { body.Add(heading); return; }
+        var create = Button("+", add);
+        create.FontSize = 24;
+        create.Padding = 0;
+        create.WidthRequest = create.HeightRequest = 48;
+        create.VerticalOptions = LayoutOptions.Center;
+        SemanticProperties.SetDescription(create, $"Adicionar em {title}");
+        body.Add(Row(heading, create));
     }
 
     private View Filters(string[] options, string selected, Action<string> change)
     {
         var row = new HorizontalStackLayout { Spacing = 6 };
         foreach (var option in options) row.Add(Button(option, () => change(option), option != selected));
-        return new ScrollView { Orientation = ScrollOrientation.Horizontal, HorizontalScrollBarVisibility = ScrollBarVisibility.Never, Content = row };
+        return Card(new ScrollView { Orientation = ScrollOrientation.Horizontal, HorizontalScrollBarVisibility = ScrollBarVisibility.Never, Content = row }, padding: new Thickness(8));
     }
 
     private void Fleet()
     {
         Header("Frota", Can("manageFleet") ? () => OpenForm("vehicle") : null);
-        var options = new[] { (Label: "Manutenções", Tab: 2), (Label: "Abastecimentos", Tab: 3), (Label: "Rotas", Tab: 7),
+        var options = new[] { (Label: "Abastecimentos", Tab: 3),
             (Label: "Viagens", Tab: 6) }
             .Where(x => TabAllowed(x.Tab)).ToArray();
         if (options.Length > 0)
-            body.Add(Filters(options.Select(x => x.Label).ToArray(), "", value => Go(options.Single(x => x.Label == value).Tab)));
+            body.Add(ModuleMenu(options));
         if (!Can("fleet")) return;
         var input = new SearchBar { Placeholder = "Buscar placa ou modelo...", Text = search, FontSize = 14, BackgroundColor = Colors.White, TextColor = Ink, PlaceholderColor = Muted };
         input.TextChanged += (_, e) => { search = e.NewTextValue ?? ""; PopulateVehicles(); };
         body.Add(input);
-        body.Add(Filters(["Todos", "Disponível", "Em viagem", "Em manutenção", "Inativo"], vehicleFilter, value => { vehicleFilter = value; Render(); }));
+        var statusPicker = new Picker
+        {
+            AutomationId = "fleet-status-filter",
+            ItemsSource = new[] { "Todos", "Disponível", "Em viagem", "Em manutenção", "Inativo" },
+            SelectedItem = vehicleFilter,
+            TextColor = Ink,
+            FontSize = 14,
+            HorizontalOptions = LayoutOptions.Fill
+        };
+        statusPicker.SelectedIndexChanged += (_, _) =>
+        {
+            if (statusPicker.SelectedItem is string status)
+            {
+                vehicleFilter = status;
+                PopulateVehicles();
+            }
+        };
+        body.Add(Card(Stack(Text("Status do veículo", 12, Muted), statusPicker), padding: new Thickness(12, 8)));
         vehicleList = new VerticalStackLayout { Spacing = 12 }; body.Add(vehicleList); PopulateVehicles();
     }
 

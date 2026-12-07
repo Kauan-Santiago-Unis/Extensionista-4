@@ -144,9 +144,13 @@ public partial class FleetStore
             Data.Refuelings, from, through);
 
     public decimal Forecast(DateTime end) => Balance + Ledger.Where(x => x.Status == "Pendente" && x.DueDate is DateTime due && due.Date <= end.Date).Sum(x => x.Amount);
+    internal static bool DriverAvailable(FleetData data, string driverId) =>
+        !data.Trips.Any(t => t.FinalMileage is null && string.Equals(t.DriverId, driverId, StringComparison.OrdinalIgnoreCase));
+
     public static void AddTrip(FleetData data, Trip trip)
     {
         var vehicle = data.Vehicles.Single(x => x.Plate == trip.Plate);
+        if (!DriverAvailable(data, trip.DriverId)) throw new ArgumentException("Este motorista já está em uma viagem em andamento.");
         if (vehicle.Status != "Disponível" || data.Trips.Any(t => t.Plate == trip.Plate && t.FinalMileage is null)) throw new ArgumentException("O veículo não está disponível.");
         if (trip.InitialMileage < vehicle.Mileage) throw new ArgumentException("O hodômetro inicial não pode ser menor que o atual.");
         if (!data.Routes.Any(r => r.Id == trip.RouteId) || !data.Users.Any(u => u.Id == trip.DriverId && u.Approved && u.Role == "Operador/Motorista")) throw new ArgumentException("Selecione rota e motorista válidos.");

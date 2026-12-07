@@ -37,10 +37,10 @@ internal sealed class AccountAccess(string status, IEnumerable<string> modules)
     public bool CanOpenTab(int index) => index switch
     {
         0 => Can("dashboard"),
-        1 => Can("fleet") || Can("maintenance") || Can("route"),
+        1 => Can("fleet"),
         2 => Can("maintenance"),
         3 => Can("manageFleet"),
-        4 => Can("finance") || Can("category") || Can("payment"),
+        4 => Can("finance"),
         5 => Can("profile"),
         6 => Can("trips"),
         7 => Can("route"),
@@ -50,5 +50,5 @@ internal sealed class AccountAccess(string status, IEnumerable<string> modules)
         _ => false
     };
 
-    public int StartTab => CanOpenTab(0) ? 0 : CanOpenTab(1) ? 1 : CanOpenTab(6) ? 6 : CanOpenTab(4) ? 4 : 5;
+    public int StartTab => CanOpenTab(0) ? 0 : CanOpenTab(1) ? 1 : CanOpenTab(2) ? 2 : CanOpenTab(6) ? 6 : CanOpenTab(4) ? 4 : 5;
 }

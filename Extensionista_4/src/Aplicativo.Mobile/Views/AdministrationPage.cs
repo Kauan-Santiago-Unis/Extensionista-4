@@ -20,6 +20,9 @@ internal sealed class AdministrationPage : ContentPage
     private Pane pane;
     private bool loaded;
     private bool busy;
+    private bool editing;
+    private Func<bool>? requiredFieldReady;
+    private Button? saveButton;
 
     public AdministrationPage(AdministrationApiClient api, Func<bool> allowed, Func<Task> refreshAccess)
     {
@@ -42,8 +45,9 @@ internal sealed class AdministrationPage : ContentPage
 
     private void Shell()
     {
+        editing = false;
         body.Clear();
-        body.Add(Row(Text("Administração", 24, bold: true), Button("Fechar", async () => await Navigation.PopModalAsync(), true)));
+        body.Add(BackHeading(Text("Administração", 24, bold: true), async () => await Navigation.PopModalAsync()));
     }
 
     private Task ReloadAsync() => RunAsync(LoadAsync, loading: true);
@@ -78,17 +82,16 @@ internal sealed class AdministrationPage : ContentPage
     private void ShowLists()
     {
         Shell();
-        body.Add(new HorizontalStackLayout
+        body.Add(new FlexLayout
         {
-            Spacing = 8,
+            Wrap = Microsoft.Maui.Layouts.FlexWrap.Wrap,
             Children =
             {
-                Button("Usuários", () => Select(Pane.Users), pane != Pane.Users),
-                Button("Grupos", () => Select(Pane.Groups), pane != Pane.Groups),
-                Button("Módulos", () => Select(Pane.Modules), pane != Pane.Modules)
+                PaneButton("Usuários", Pane.Users),
+                PaneButton("Grupos", Pane.Groups),
+                PaneButton("Módulos", Pane.Modules)
             }
         });
-        body.Add(Button("Atualizar", async () => await ReloadAsync(), true));
         switch (pane)
         {
             case Pane.Users:
@@ -110,18 +113,49 @@ internal sealed class AdministrationPage : ContentPage
                 body.Add(Button("Novo módulo", () => EditModule(null)));
                 foreach (var module in modules)
                     body.Add(Card(Stack(Row(Text(module.Name, 16, bold: true), Badge(module.Active ? "Ativo" : "Inativo")),
-                        Text(module.Code, 13, Muted), Button("Editar módulo", () => EditModule(module), true))));
+                        Button("Editar módulo", () => EditModule(module), true))));
                 break;
         }
     }
 
     private void Select(Pane selected) { pane = selected; ShowLists(); }
 
+    private Button PaneButton(string label, Pane target)
+    {
+        var button = Button(label, () => Select(target), pane != target);
+        button.Margin = new Thickness(0, 0, 6, 4);
+        return button;
+    }
+
     private void Editor(string title)
     {
-        Shell();
-        body.Add(Button("Voltar à lista", ShowLists, true));
-        body.Add(Text(title, 19, bold: true));
+        editing = true;
+        requiredFieldReady = null;
+        saveButton = null;
+        body.Clear();
+        body.Add(BackHeading(Text(title, 22, bold: true), async () => await LeaveEditorAsync()));
+    }
+
+    private bool confirmingExit;
+    private async Task LeaveEditorAsync()
+    {
+        if (confirmingExit || busy) return;
+        confirmingExit = true;
+        try
+        {
+            if (await DisplayAlertAsync("Sair do formulário?", "As alterações não salvas serão perdidas.", "Descartar e sair", "Continuar editando"))
+            {
+                if (allowed()) ShowLists(); else HideRestrictedData();
+            }
+        }
+        finally { confirmingExit = false; }
+    }
+
+    protected override bool OnBackButtonPressed()
+    {
+        if (!editing) return base.OnBackButtonPressed();
+        _ = LeaveEditorAsync();
+        return true;
     }
 
     private void EditUser(AuthorizationUserResponse user)
@@ -131,13 +165,15 @@ internal sealed class AdministrationPage : ContentPage
         var validGroups = groups.Where(x => x.Active || x.Id == user.Group?.Id).ToArray();
         var group = new Picker { ItemsSource = new[] { "Sem grupo" }.Concat(validGroups.Select(x => x.Name + (x.Active ? "" : " (inativo)"))).ToArray(),
             SelectedIndex = Array.FindIndex(validGroups, x => x.Id == user.Group?.Id) + 1 };
-        var values = Enum.GetNames<StatusUsuario>();
+        var values = new[] { nameof(StatusUsuario.Ativo), nameof(StatusUsuario.Inativo) };
         var status = new Picker { ItemsSource = values.Select(StatusLabel).ToArray(),
-            SelectedIndex = Math.Max(0, Array.IndexOf(values, user.Status)) };
-        body.Add(Field("Situação", status));
-        body.Add(Field("Grupo de usuário", group));
+            SelectedIndex = Array.IndexOf(values, user.Status) };
+        requiredFieldReady = () => status.SelectedIndex >= 0;
+        AddSelect("Situação (obrigatória)", status);
+        AddSelect("Grupo de usuário", group);
         Save(async token =>
         {
+            if (status.SelectedIndex < 0) throw new ArgumentException("Selecione Ativo ou Inativo para salvar o acesso.");
             var groupId = group.SelectedIndex > 0 ? validGroups[group.SelectedIndex - 1].Id : (int?)null;
             await api.SaveAccessAsync(user.Id, new(values[status.SelectedIndex], groupId), token);
         });
@@ -160,7 +196,7 @@ internal sealed class AdministrationPage : ContentPage
         {
             var checkbox = new CheckBox { IsChecked = selected.Contains(module.Id) };
             SemanticProperties.SetDescription(checkbox, module.Name);
-            body.Add(Row(Text($"{module.Name} · {module.Code}" + (module.Active ? "" : " (inativo)"), 14), checkbox));
+            body.Add(Row(Text(module.Name + (module.Active ? "" : " (inativo)"), 14), checkbox));
             return (module.Id, Check: checkbox);
         }).ToArray();
         Save(async token =>
@@ -173,16 +209,50 @@ internal sealed class AdministrationPage : ContentPage
     private void EditModule(ModuleAdminResponse? module)
     {
         Editor(module is null ? "Novo módulo" : "Editar módulo");
-        var code = EntryFor("Código", module?.Code, 80);
         var name = EntryFor("Nome", module?.Name, 120);
         var description = EntryFor("Descrição (opcional)", module?.Description, 500);
         var active = ActiveField(module?.Active ?? true);
-        Save(async token => { await api.SaveModuleAsync(module?.Id, new(Required(code), Required(name), description.Text?.Trim(), active.IsToggled), token); });
+        Save(async token =>
+        {
+            var title = Required(name);
+            var code = module?.Code ?? System.Text.RegularExpressions.Regex.Replace(
+                string.Concat(title.Normalize(System.Text.NormalizationForm.FormD).Where(c => System.Globalization.CharUnicodeInfo.GetUnicodeCategory(c) != System.Globalization.UnicodeCategory.NonSpacingMark)).ToUpperInvariant(),
+                "[^A-Z0-9]+", "_").Trim('_');
+            if (code.Length == 0) throw new ArgumentException("O nome precisa conter letras ou números.");
+            await api.SaveModuleAsync(module?.Id, new(code, title, description.Text?.Trim(), active.IsToggled), token);
+        });
+    }
+
+    private void AddSelect(string label, Picker selection)
+    {
+        var options = selection.ItemsSource.Cast<string>().ToArray();
+        var button = Button("", async () =>
+        {
+            var chosen = await DisplayActionSheetAsync(label, "Cancelar", null, options);
+            var index = Array.IndexOf(options, chosen);
+            if (index >= 0) selection.SelectedIndex = index;
+        }, true);
+        void Update()
+        {
+            button.Text = (selection.SelectedItem?.ToString() ?? "Selecione uma opção") + "  ▾";
+            button.BorderColor = selection.SelectedIndex < 0 ? Red : Line;
+            UpdateSaveButton();
+        }
+        selection.SelectedIndexChanged += (_, _) => Update();
+        Update();
+        body.Add(Stack(Text(label, 14, bold: true), button));
     }
 
     private Entry EntryFor(string label, string? value, int maxLength)
     {
         var entry = new Entry { Text = value, MaxLength = maxLength, TextColor = Ink };
+        if (label == "Nome")
+        {
+            label = "Nome (obrigatório)";
+            requiredFieldReady = () => !string.IsNullOrWhiteSpace(entry.Text);
+            entry.Placeholder = "Informe o nome";
+            entry.TextChanged += (_, _) => UpdateSaveButton();
+        }
         body.Add(Field(label, entry));
         return entry;
     }
@@ -204,17 +274,17 @@ internal sealed class AdministrationPage : ContentPage
     private static string Required(Entry input) =>
         string.IsNullOrWhiteSpace(input.Text) ? throw new ArgumentException("Preencha os campos obrigatórios.") : input.Text.Trim();
 
-    private void Save(Func<CancellationToken, Task> save) =>
-        body.Add(Button("Salvar", async () => await RunAsync(async token =>
-        {
-            await save(token);
-            await refreshAccess();
-            if (!allowed())
-            {
-                await Navigation.PopModalAsync();
-                return;
-            }
-        }, reloadAfterSave: true)));
+    private void UpdateSaveButton()
+    {
+        if (saveButton is not null) saveButton.IsEnabled = requiredFieldReady?.Invoke() ?? true;
+    }
+
+    private void Save(Func<CancellationToken, Task> save)
+    {
+        saveButton = Button("Salvar", async () => await RunAsync(save, reloadAfterSave: true));
+        UpdateSaveButton();
+        body.Add(saveButton);
+    }
 
     private async Task RunAsync(Func<CancellationToken, Task> action, bool loading = false, bool reloadAfterSave = false)
     {
@@ -228,6 +298,15 @@ internal sealed class AdministrationPage : ContentPage
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
             await action(timeout.Token);
             saved = reloadAfterSave;
+            if (saved)
+            {
+                await refreshAccess();
+                if (!allowed())
+                {
+                    await Navigation.PopModalAsync();
+                    return;
+                }
+            }
             if (reloadAfterSave && allowed())
             {
                 using var reloadTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
@@ -239,7 +318,7 @@ internal sealed class AdministrationPage : ContentPage
         {
             var message = ex is ArgumentException || ex is HttpRequestException { StatusCode: not null }
                 ? ex.Message : "Não foi possível consultar a API. Confira a conexão e tente novamente.";
-            await DisplayAlertAsync("Administração", saved ? "Alteração salva. Atualize a lista para ver os dados atuais." : message, "OK");
+            await DisplayAlertAsync("Administração", saved ? "Alteração salva. Toque em Tentar novamente para carregar os dados atuais." : message, "OK");
             if (saved || loading || ex is HttpRequestException { StatusCode: System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.Unauthorized })
             {
                 Shell();

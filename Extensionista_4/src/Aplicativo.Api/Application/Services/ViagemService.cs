@@ -98,6 +98,11 @@ public sealed class ViagemService(LogTrackDbContext db)
     {
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
 
+        // Serialize openings for this driver even when the requests use different vehicles.
+        var motorista = await db.Usuarios
+            .FromSql($"SELECT * FROM dbo.Usuario WITH (UPDLOCK, HOLDLOCK) WHERE Id = {comando.MotoristaId}")
+            .SingleOrDefaultAsync(cancellationToken)
+            ?? throw new ViagemInvalidaException("O motorista informado não existe.");
         var veiculo = await db.ObterVeiculoComBloqueioAsync(comando.VeiculoId, cancellationToken);
         if (veiculo is null)
             throw new ViagemInvalidaException("O veículo informado não existe.");
@@ -116,11 +121,14 @@ public sealed class ViagemService(LogTrackDbContext db)
 
         var rota = await db.Rotas.FindAsync([comando.RotaId], cancellationToken)
             ?? throw new ViagemInvalidaException("A rota informada não existe.");
-        var motorista = await ModuleAuthorization.UsuariosComModulo(db, AuthorizationCatalog.Viagens)
-            .SingleOrDefaultAsync(x => x.Id == comando.MotoristaId, cancellationToken)
-            ?? throw new ViagemInvalidaException("Selecione um motorista ativo com acesso ao módulo de viagens.");
+        if (!await ModuleAuthorization.UsuariosComModulo(db, AuthorizationCatalog.Viagens)
+            .AnyAsync(x => x.Id == motorista.Id, cancellationToken))
+            throw new ViagemInvalidaException("Selecione um motorista ativo com acesso ao módulo de viagens.");
 
         var iniciadaEm = DataOperacao(comando.IniciadaEmUtc);
+        if (await db.Viagens.AnyAsync(x => x.MotoristaId == motorista.Id &&
+            (x.Status == StatusViagem.EmAndamento || x.FinalizadaEmUtc > iniciadaEm), cancellationToken))
+            throw new ConflitoCadastroException("O motorista já possui outra viagem no período informado.");
         if (comando.IniciadaEmUtc.HasValue && await db.Viagens.AnyAsync(x => x.VeiculoId == veiculo.Id &&
             x.FinalizadaEmUtc > iniciadaEm, cancellationToken))
             throw new ConflitoCadastroException("A abertura é anterior ao fechamento de outra viagem deste veículo.");

@@ -5,9 +5,45 @@ namespace Aplicativo.Mobile;
 public partial class FleetPage
 {
     private static readonly Color NavigationActive = Color.FromArgb("#1E4E8C");
+    private static readonly Color NavigationAccentSurface = Color.FromArgb("#E3EFFD");
     private static readonly Color NavigationInactive = Color.FromArgb("#4B5563");
     private static readonly Color NavigationDivider = Color.FromArgb("#E2E5EA");
     private readonly ContentView navigationBar = new();
+
+    private View ModuleMenu(params (string Label, int Tab)[] entries)
+    {
+        var grid = new Grid { ColumnDefinitions = [new(GridLength.Star)], ColumnSpacing = 8, RowSpacing = 8 };
+        for (int i = 0; i < entries.Length; i++)
+        {
+            var entry = entries[i];
+            var button = Button(entry.Label, () => Go(entry.Tab), true);
+            if (entries.Length == 1) button.HorizontalOptions = LayoutOptions.Start;
+            button.ImageSource = LucideIcon(entry.Tab switch
+            {
+                2 => "\uE1B1", 3 => "\uE2AF", 6 => "\uE194", 7 => "\uE53E",
+                8 => "\uE35C", 9 => "\uE0AA", 10 => "\uE23A", _ => "\uE1C1"
+            });
+            button.ContentLayout = new(Microsoft.Maui.Controls.Button.ButtonContentLayout.ImagePosition.Left, 8);
+            grid.RowDefinitions.Add(new(GridLength.Auto));
+            grid.Add(button, 0, i);
+        }
+        grid.SizeChanged += (_, _) =>
+        {
+            if (grid.Width <= 0 || entries.Length == 0) return;
+            var columns = Math.Clamp((int)((grid.Width + 8) / 176), 1, entries.Length);
+            if (columns == grid.ColumnDefinitions.Count) return;
+            grid.ColumnDefinitions.Clear();
+            grid.RowDefinitions.Clear();
+            for (var col = 0; col < columns; col++) grid.ColumnDefinitions.Add(new(GridLength.Star));
+            for (var i = 0; i < entries.Length; i++)
+            {
+                if (i % columns == 0) grid.RowDefinitions.Add(new(GridLength.Auto));
+                grid.SetColumn(grid.Children[i], i % columns);
+                grid.SetRow(grid.Children[i], i / columns);
+            }
+        };
+        return grid;
+    }
 
     private string NavigationLabelsKey => session is { } account
         ? $"appearance.navigation.labels.user.{account.User.Id}"
@@ -30,14 +66,15 @@ public partial class FleetPage
         };
         var selectedTab = tab switch
         {
-            3 or 7 => 1,
+            3 => 1,
             6 when !tripsInBar => 1,
-            8 or 9 or 10 => 4,
+            7 or 8 or 9 => 5,
+            10 => 4,
             11 => 5,
             _ => tab
         };
 
-        var modules = new Grid { Padding = new Thickness(12, 6), MaximumWidthRequest = 760 };
+        var modules = new Grid { Padding = new Thickness(4, 3), ColumnSpacing = 0, MaximumWidthRequest = 760 };
         foreach (var item in items)
         {
             if (!TabAllowed(item.Tab) || (item.Tab == 6 && !tripsInBar))
@@ -52,7 +89,7 @@ public partial class FleetPage
         var surface = new Grid
         {
             BackgroundColor = Colors.White,
-            MinimumHeightRequest = 68,
+            MinimumHeightRequest = showLabels ? 60 : 54,
             RowDefinitions = [new(1), new(GridLength.Star)]
         };
         surface.Add(new BoxView { Color = NavigationDivider });
@@ -63,21 +100,25 @@ public partial class FleetPage
     private static View NavigationItem(string label, string icon, string glyph, bool selected, bool showLabel, Action open)
     {
         var tint = selected ? NavigationActive : NavigationInactive;
-        const double iconSize = 26;
-        var art = new Image
+        var iconArea = new Border
         {
-            Source = new FontImageSource
-            {
-                FontFamily = "Lucide",
-                Glyph = glyph,
-                Size = iconSize,
-                Color = tint,
-                FontAutoScalingEnabled = false
-            },
-            WidthRequest = iconSize,
-            HeightRequest = iconSize,
+            WidthRequest = 44,
+            HeightRequest = 28,
             HorizontalOptions = LayoutOptions.Center,
-            VerticalOptions = LayoutOptions.Center
+            Padding = 0,
+            StrokeThickness = 0,
+            StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 14 },
+            BackgroundColor = selected ? NavigationAccentSurface : Colors.Transparent,
+            Content = new Label
+            {
+                Text = glyph,
+                FontFamily = "Lucide",
+                FontSize = 23,
+                TextColor = tint,
+                FontAutoScalingEnabled = false,
+                HorizontalTextAlignment = TextAlignment.Center,
+                VerticalTextAlignment = TextAlignment.Center
+            }
         };
 
         var visual = new VerticalStackLayout
@@ -86,7 +127,7 @@ public partial class FleetPage
             VerticalOptions = LayoutOptions.Center,
             InputTransparent = true
         };
-        visual.Add(art);
+        visual.Add(iconArea);
         if (showLabel)
         {
             var caption = Text(label, 11, tint, selected);
@@ -122,16 +163,26 @@ public partial class FleetPage
             AutomationId = "appearance-navigation-labels",
             IsToggled = Preferences.Default.Get(key, true),
             OnColor = Blue,
+            HorizontalOptions = LayoutOptions.End,
             VerticalOptions = LayoutOptions.Center
         };
+#if WINDOWS
+        // WinUI reserva largura para o texto ao lado da trilha, mesmo sem legenda.
+        toggle.HandlerChanged += (_, _) =>
+        {
+            if (toggle.Handler?.PlatformView is Microsoft.UI.Xaml.Controls.ToggleSwitch native)
+            {
+                native.MinWidth = 0;
+                native.OnContent = null;
+                native.OffContent = null;
+            }
+        };
+#endif
         SemanticProperties.SetDescription(toggle, setting);
-        var status = Text(toggle.IsToggled ? "Ativado" : "Desativado", 12, Muted);
-        AutomationProperties.SetIsInAccessibleTree(status, false);
         toggle.ThumbColor = toggle.IsToggled ? Colors.White : NavigationInactive;
         toggle.Toggled += (_, args) =>
         {
             toggle.ThumbColor = args.Value ? Colors.White : NavigationInactive;
-            status.Text = args.Value ? "Ativado" : "Desativado";
             Preferences.Default.Set(key, args.Value);
             UpdateNavigationBar();
         };
@@ -140,6 +191,6 @@ public partial class FleetPage
         SemanticProperties.SetHeadingLevel(heading, SemanticHeadingLevel.Level2);
         var label = Text(setting, 13);
         AutomationProperties.SetIsInAccessibleTree(label, false);
-        return Card(Stack(heading, Row(Stack(label, status), toggle)));
+        return Card(Stack(heading, Row(label, toggle)));
     }
 }

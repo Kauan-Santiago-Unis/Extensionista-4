@@ -21,7 +21,8 @@ internal static class TripSyncChecks
         var route = new RoutePlan(Guid.NewGuid(), "Origem viagem offline", "Destino viagem offline", 86.25m);
         await store.SaveVehicleAsync(vehicle);
         await store.SaveRouteAsync(route, create: true);
-        await store.MergeTripsAsync(new([], [], [new(user, "Motorista elegível")]), [], CancellationToken.None);
+        var otherVehicle = Guid.NewGuid();
+        await store.MergeTripsAsync(new([new(otherVehicle, "XYZ-1234", 0, StatusVeiculo.Disponivel)], [], [new(user, "Motorista elegível")]), [], CancellationToken.None);
         var started = DateTimeOffset.UtcNow.AddMinutes(-2);
         var command = new AbrirViagemCommand(vehicle.Id, route.Id, user, 105, Guid.NewGuid(), started);
         foreach (var invalid in new[]
@@ -44,6 +45,18 @@ internal static class TripSyncChecks
 
         var id = command.Id!.Value;
         await store.OpenTripAsync(command, managesFleet: true);
+        var options = await store.TripFormOptionsAsync(true);
+        check(options.Motoristas.Count == 0 && options.Veiculos.Any(x => x.Id == otherVehicle),
+            "An active trip removes the driver from selection even with another vehicle available");
+        try
+        {
+            await store.OpenTripAsync(command with { Id = Guid.NewGuid(), VeiculoId = otherVehicle }, true);
+            throw new InvalidOperationException("O motorista não pode abrir duas viagens simultâneas.");
+        }
+        catch (ArgumentException)
+        {
+            check(store.Data.Trips.Count == 1, "A stale form cannot assign a busy driver to a second vehicle");
+        }
         try
         {
             await store.CloseTripAsync(id, 105, managesFleet: true);

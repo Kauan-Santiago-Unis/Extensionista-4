@@ -9,14 +9,27 @@ public partial class FleetPage
 {
     private void Finance()
     {
-        Header("Financeiro", Can("finance") ? () => OpenForm("transaction") : null);
-        var entries = new[] { (Name: "Categorias", Tab: 8), (Name: "Pagamentos", Tab: 9), (Name: "Dívidas", Tab: 10) }
-            .Where(x => TabAllowed(x.Tab)).ToArray();
-        body.Add(Filters(entries.Select(x => x.Name).ToArray(), "", value => Go(entries.Single(x => x.Name == value).Tab)));
+        Header("Financeiro", Can("finance") ? async () =>
+        {
+            var action = await DisplayActionSheetAsync("Financeiro", "Cancelar", null,
+                "Nova movimentação", "Nova dívida parcelada", "Consultar parcelamentos");
+            switch (action)
+            {
+                case "Nova movimentação": OpenForm("transaction"); break;
+                case "Nova dívida parcelada": OpenForm("debt"); break;
+                case "Consultar parcelamentos": Go(10); break;
+            }
+        } : null);
         if (!Can("finance"))
             return;
-        body.Add(Row(Button("‹ Mês anterior", () => { month = month.AddMonths(-1); Render(); }, true), Button("Próximo mês ›", () => { month = month.AddMonths(1); Render(); }, true)));
-        body.Add(Text(month.ToString("MMMM yyyy", Br), 17, Blue, true));
+        var previous = Button("‹", () => { month = month.AddMonths(-1); Render(); }, true);
+        var next = Button("›", () => { month = month.AddMonths(1); Render(); }, true);
+        SemanticProperties.SetDescription(previous, "Mês anterior");
+        SemanticProperties.SetDescription(next, "Próximo mês");
+        var caption = Text(month.ToString("MMMM yyyy", System.Globalization.CultureInfo.CurrentCulture), 17, Blue, true);
+        caption.HorizontalTextAlignment = TextAlignment.Center;
+        var months = new Grid { ColumnDefinitions = [new(GridLength.Auto), new(GridLength.Star), new(GridLength.Auto)] };
+        months.Add(previous); months.Add(caption, 1); months.Add(next, 2); body.Add(months);
         var records = store.Ledger.Where(x => x.ReferenceDate >= month && x.ReferenceDate < month.AddMonths(1)).OrderByDescending(x => x.ReferenceDate).ToList();
         var paid = records.Where(x => x.Status == "Pago/Recebido").ToList();
         body.Add(Card(Stack(Text("Saldo atual (todo o histórico pago)", 12, Muted), Text(Money(store.Balance), 28, store.Balance < 0 ? Red : Blue, true), Text($"Resultado pago do mês: {Money(paid.Sum(x => x.Amount))}", 13))));
@@ -51,6 +64,11 @@ public partial class FleetPage
 
     private async Task SettleAsync(Transaction item)
     {
+        if (item.Source == FleetStore.DebtInstallmentSource &&
+            !await DisplayAlertAsync("Confirmar pagamento",
+                $"Registrar hoje o pagamento da parcela {store.InstallmentNumber(item)} de {Money(Math.Abs(item.Amount))}?\n{item.Description}",
+                "Registrar pagamento", "Cancelar"))
+            return;
         if (item.Source == "Manutenção" && store.Data.Maintenances.Any(x => x.Id == item.Id && x.VehicleId.HasValue))
         {
             await PayMaintenanceAsync(item.Id);
@@ -85,12 +103,12 @@ public partial class FleetPage
     }
     private void Categories()
     {
-        Header("Categorias", () => OpenForm("category")); body.Add(Button("Voltar ao financeiro", () => Go(4), true));
+        Header("Categorias financeiras", () => OpenForm("category"));
         foreach (var c in store.Data.Categories)
         {
-            var card = Stack(Row(Text(c.Title, 16, bold: true), Badge(c.Active ? "Ativo" : "Inativo")),
-                Text(c.Type, 12, Muted), Button("Editar", () => OpenForm("category", c), true),
-                Button(c.Active ? "Desativar" : "Reativar", async () =>
+            var badges = new HorizontalStackLayout { Spacing = 6, Children = { Badge(c.Type), Badge(c.Active ? "Ativo" : "Inativo") } };
+            var card = Stack(Row(Text(c.Title, 16, bold: true), badges),
+                CatalogActions(c.Active, () => OpenForm("category", c), async () =>
                 {
                     if (store.IsDemo)
                         await Mutate("category", data =>
@@ -100,7 +118,7 @@ public partial class FleetPage
                         }, "category-status");
                     else
                         await UpdateCatalogStatusAsync("category", () => store.SaveCategoryAsync(c with { Active = !c.Active }, create: false));
-                }, true));
+                }));
             AddSyncStatus(card, FleetStore.CategoryPrefix + c.Id);
             body.Add(Card(card));
         }
@@ -111,7 +129,6 @@ public partial class FleetPage
     private void Payments()
     {
         Header("Formas de pagamento", () => OpenForm("payment"));
-        body.Add(Button("Voltar ao financeiro", () => Go(4), true));
         if (store.IsDemo)
         {
             foreach (var name in store.Data.PaymentMethods) body.Add(Card(Text(name, 15)));
@@ -121,15 +138,33 @@ public partial class FleetPage
         foreach (var payment in store.PaymentCatalog)
         {
             var card = Stack(Row(Text(payment.Nome, 16, bold: true), Badge(payment.Ativo ? "Ativo" : "Inativo")),
-                Button("Editar", () => OpenForm("payment", payment), true),
-                Button(payment.Ativo ? "Desativar" : "Reativar", async () =>
-                    await UpdateCatalogStatusAsync("payment",
-                        () => store.SavePaymentAsync(payment with { Ativo = !payment.Ativo }, create: false)), true));
+                CatalogActions(payment.Ativo, () => OpenForm("payment", payment), () =>
+                    UpdateCatalogStatusAsync("payment",
+                        () => store.SavePaymentAsync(payment with { Ativo = !payment.Ativo }, create: false))));
             AddSyncStatus(card, FleetStore.PaymentPrefix + payment.Id);
             body.Add(Card(card));
         }
         if (store.PaymentCatalog.Count == 0)
             body.Add(Empty("Nenhuma forma de pagamento no dispositivo."));
+    }
+
+    private static Grid CatalogActions(bool active, Action edit, Func<Task> toggle)
+    {
+        var editButton = Button("Editar", edit, true);
+        editButton.ImageSource = LucideIcon("\uE1F9");
+        var statusButton = Button(active ? "Desativar" : "Reativar", async () => await toggle(), true);
+        var statusIcon = LucideIcon(active ? "\uE051" : "\uE06C");
+        if (active)
+        {
+            statusButton.BackgroundColor = Color.FromArgb("#EFF1F4");
+            statusButton.BorderColor = Line;
+            statusButton.TextColor = statusIcon.Color = Color.FromArgb("#485466");
+        }
+        statusButton.ImageSource = statusIcon;
+        var layout = new Grid { ColumnDefinitions = [new(GridLength.Star), new(GridLength.Star)], ColumnSpacing = 8 };
+        layout.Add(editButton);
+        layout.Add(statusButton, 1);
+        return layout;
     }
 
     private async Task UpdateCatalogStatusAsync(string permission, Func<Task> save)
@@ -150,7 +185,7 @@ public partial class FleetPage
     }
     private void Debts()
     {
-        Header("Dívidas e parcelas", () => OpenForm("debt")); body.Add(Button("Voltar ao financeiro", () => Go(4), true));
+        Header("Movimentações de Caixa", () => OpenForm("debt"));
         foreach (var debt in store.Data.Debts)
         {
             var installments = store.Data.Transactions.Where(x => x.DebtId == debt.Id && x.Source != FleetStore.MovementSource)
@@ -167,7 +202,7 @@ public partial class FleetPage
                 {
                     AddSyncStatus(card, FleetStore.DebtPrefix + debt.Id);
                     if (installments.FirstOrDefault(x => x.Status == "Pendente") is { } next)
-                        card.Add(Button($"Dar baixa na parcela {store.InstallmentNumber(next)}", async () => await SettleAsync(next), true));
+                        card.Add(Button($"Registrar pagamento da parcela {store.InstallmentNumber(next)}", async () => await SettleAsync(next), true));
                     foreach (var installment in installments)
                     {
                         var number = store.InstallmentNumber(installment);

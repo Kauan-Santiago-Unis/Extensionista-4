@@ -38,13 +38,29 @@ internal static class Ui
         var button = new Button
         {
             Text = text, FontSize = 13, FontFamily = "OpenSansSemibold", CornerRadius = 9,
-            MinimumHeightRequest = 48, Padding = new Thickness(12, 8),
+            MinimumHeightRequest = DeviceInfo.Idiom == DeviceIdiom.Desktop ? 40 : 48,
+            Padding = new Thickness(10, 5),
+            LineBreakMode = LineBreakMode.WordWrap,
             BackgroundColor = secondary ? Color.FromArgb("#EDF5FF") : Color.FromArgb("#3070B8"),
             TextColor = secondary ? Blue : Colors.White,
             BorderColor = secondary ? Color.FromArgb("#C5DCF4") : Color.FromArgb("#3070B8"), BorderWidth = 1
         };
         button.Clicked += (_, _) => action();
         return button;
+    }
+
+    public static FontImageSource LucideIcon(string glyph) => new() { FontFamily = "Lucide", Glyph = glyph, Color = Blue, Size = 20 };
+
+    public static View BackHeading(View title, Action back)
+    {
+        var arrow = Button("", back, true);
+        arrow.ImageSource = LucideIcon("\uE048");
+        arrow.WidthRequest = 48;
+        SemanticProperties.SetDescription(arrow, "Voltar");
+        var grid = new Grid { ColumnDefinitions = [new(GridLength.Auto), new(GridLength.Star)], ColumnSpacing = 10 };
+        grid.Add(arrow);
+        grid.Add(title, 1);
+        return grid;
     }
 
     public static Grid Row(View left, View right)
@@ -60,7 +76,7 @@ internal static class Ui
             : status is "Pendente" or "Em manutenção" ? Color.FromArgb("#B77C15") : Red;
         return new Border
         {
-            Content = Text(status, 10, color, true), Padding = new Thickness(7, 4),
+            Content = Text(status, 13, color, true), Padding = new Thickness(10, 5),
             StrokeThickness = 0, BackgroundColor = color.WithAlpha(0.09f),
             StrokeShape = new RoundRectangle { CornerRadius = 5 }, VerticalOptions = LayoutOptions.Center
         };

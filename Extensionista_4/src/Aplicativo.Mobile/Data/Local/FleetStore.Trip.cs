@@ -44,7 +44,8 @@ public partial class FleetStore
             !Data.Trips.Any(t => (t.VehicleId == x.Id || t.VehicleId is null && t.Plate == x.Placa) && !t.FinalMileage.HasValue) &&
             !Data.Maintenances.Any(m => (m.VehicleId == x.Id || m.VehicleId is null && m.Plate == x.Placa) && m.Status == "Pendente"))
             .Select(x => x with { HodometroKm = TripMileage(Data, x) }).OrderBy(x => x.Placa).ToArray();
-        return new(available, routes.Values.OrderBy(x => x.Origem).ThenBy(x => x.Destino).ToArray(), options.Motoristas);
+        var drivers = options.Motoristas.Where(x => DriverAvailable(Data, x.Id.ToString("D"))).ToArray();
+        return new(available, routes.Values.OrderBy(x => x.Origem).ThenBy(x => x.Destino).ToArray(), drivers);
 
     }
 
@@ -65,7 +66,7 @@ public partial class FleetStore
                 ?? throw new ArgumentException("Selecione uma rota válida.");
             var driver = options.Motoristas.SingleOrDefault(x => x.Id == command.MotoristaId);
             if (driver is null || (!managesFleet && scope != $"user:{driver.Id:D}"))
-                throw new ArgumentException("Selecione um motorista ativo com acesso a Viagens.");
+                throw new ArgumentException("Selecione um motorista disponível com acesso a Viagens e sem viagem em andamento.");
             if (command.HodometroInicialKm < vehicle.HodometroKm)
                 throw new ArgumentException("O hodômetro inicial não pode ser menor que o atual do veículo.");
             if (Data.Trips.Any(x => x.Id == id))
