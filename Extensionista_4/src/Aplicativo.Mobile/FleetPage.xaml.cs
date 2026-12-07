@@ -74,9 +74,7 @@ public partial class FleetPage : ContentPage
         nextAccessRefresh = DateTime.UtcNow.AddSeconds(45);
         try
         {
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-            timeout.CancelAfter(TimeSpan.FromSeconds(8));
-            var confirmed = await authService.RefreshSessionAsync(timeout.Token);
+            var confirmed = await authService.RefreshSessionAsync(token);
             if (token.IsCancellationRequested || !ReferenceEquals(session, previous))
                 return;
 
@@ -274,16 +272,28 @@ public partial class FleetPage : ContentPage
         Root.Add(new ScrollView { Content = login });
     }
 
+    private ScrollView? dashboardScroll;
+
     private void Render()
     {
         if (session is not null && session.User.EffectiveStatus != "Ativo") { PendingApproval(); return; }
         if (!TabAllowed(tab)) tab = accountAccess?.StartTab ?? (role == "Operador/Motorista" ? 6 : 5);
+        if (tab == 0 && dashboardScroll?.Parent == Root && dashboardScroll.Content == body)
+        {
+            body.Clear();
+            Home();
+            UpdateNavigationBar();
+            return;
+        }
+        dashboardScroll = null;
         Root.Clear(); Root.RowDefinitions.Clear();
         Root.RowDefinitions.Add(new RowDefinition(GridLength.Star));
         Root.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
         body = new VerticalStackLayout { Padding = new Thickness(20, 24, 20, 24), Spacing = 18, MaximumWidthRequest = 760, HorizontalOptions = LayoutOptions.Fill };
         switch (tab) { case 0: Home(); break; case 1: Fleet(); break; case 2: Maintenances(); break; case 3: Fuel(); break; case 4: Finance(); break; case 5: Profile(); break; case 6: Trips(); break; case 7: Routes(); break; case 8: Categories(); break; case 9: Payments(); break; case 10: Debts(); break; case 11: Users(); break; }
-        Root.Add(new ScrollView { Content = body }, 0, 0);
+        var scroll = new ScrollView { Content = body };
+        if (tab == 0) dashboardScroll = scroll;
+        Root.Add(scroll, 0, 0);
         UpdateNavigationBar();
         Root.Add(navigationBar, 0, 1);
     }
@@ -292,7 +302,14 @@ public partial class FleetPage : ContentPage
     {
         var label = Text(title, 24, bold: true); SemanticProperties.SetHeadingLevel(label, SemanticHeadingLevel.Level1);
         View heading = pageHistory.Any(TabAllowed) ? BackHeading(label, () => BackToPrevious()) : label;
-        body.Add(add is null ? heading : Row(heading, Button("+", add)));
+        if (add is null) { body.Add(heading); return; }
+        var create = Button("+", add);
+        create.FontSize = 24;
+        create.Padding = 0;
+        create.WidthRequest = create.HeightRequest = 48;
+        create.VerticalOptions = LayoutOptions.Center;
+        SemanticProperties.SetDescription(create, $"Adicionar em {title}");
+        body.Add(Row(heading, create));
     }
 
     private View Filters(string[] options, string selected, Action<string> change)
@@ -305,7 +322,7 @@ public partial class FleetPage : ContentPage
     private void Fleet()
     {
         Header("Frota", Can("manageFleet") ? () => OpenForm("vehicle") : null);
-        var options = new[] { (Label: "Abastecimentos", Tab: 3), (Label: "Rotas", Tab: 7),
+        var options = new[] { (Label: "Abastecimentos", Tab: 3),
             (Label: "Viagens", Tab: 6) }
             .Where(x => TabAllowed(x.Tab)).ToArray();
         if (options.Length > 0)

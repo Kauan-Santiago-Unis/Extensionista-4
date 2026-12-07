@@ -4,19 +4,19 @@ namespace Aplicativo.Mobile.Views;
 internal sealed class ExpenseChart : VerticalStackLayout
 {
     private static readonly Color[] Palette = [Blue, Green, Color.FromArgb("#DC9140"), Red, Color.FromArgb("#7964AB"), Color.FromArgb("#4A9FAF")];
-    public ExpenseChart((string Label, decimal Value)[] values, Action<string, decimal> select)
+    public ExpenseChart((string Label, decimal Value)[] values, Func<decimal, string> formatMoney)
     {
         var total = values.Sum(x => x.Value);
         var graph = new GraphicsView { HeightRequest = 200, WidthRequest = 200, HorizontalOptions = LayoutOptions.Center, Drawable = new Donut(values.Select(x => (float)(x.Value / total)).ToArray()) };
-        graph.StartInteraction += (_, e) =>
-        {
-            var point = e.Touches[0]; var dx = point.X - 100; var dy = point.Y - 100; var distance = Math.Sqrt(dx * dx + dy * dy);
-            if (distance < 48 || distance > 90) return;
-            var fraction = (Math.Atan2(dy, dx) / (2 * Math.PI) + 1) % 1; double cumulative = 0;
-            for (var i = 0; i < values.Length; i++) { cumulative += (double)(values[i].Value / total); if (fraction <= cumulative) { select(values[i].Label, values[i].Value); break; } }
-        };
         Add(graph);
-        foreach (var value in values) Add(Button($"{value.Label} • {value.Value / total:P1}", () => select(value.Label, value.Value), true));
+        for (var i = 0; i < values.Length; i++)
+        {
+            var (label, amount) = values[i];
+            var row = new Grid { ColumnDefinitions = [new(GridLength.Auto), new(GridLength.Star)], ColumnSpacing = 10 };
+            row.Add(new BoxView { Color = Palette[i % Palette.Length], WidthRequest = 10, HeightRequest = 10, CornerRadius = 5, VerticalOptions = LayoutOptions.Center });
+            row.Add(Text($"{label} • {formatMoney(amount)} • {amount / total:P1}", 14, bold: true), 1);
+            Add(Card(row));
+        }
     }
     private sealed class Donut(float[] parts) : IDrawable
     {

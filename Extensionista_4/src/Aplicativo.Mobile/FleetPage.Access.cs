@@ -84,7 +84,7 @@ public partial class FleetPage
             body.Add(Button("Administração", async () => await OpenAdministrationAsync()));
         if (session is null && role != "Operador/Motorista") body.Add(Button("Nome da demonstração", () => OpenForm("profile"), true));
         body.Add(VisualSettingsCard());
-        var catalogs = new[] { ("Categorias financeiras", 8), ("Formas de pagamento", 9) }
+        var catalogs = new[] { ("Categorias financeiras", 8), ("Formas de pagamento", 9), ("Rotas", 7) }
             .Where(item => TabAllowed(item.Item2)).ToArray();
         if (catalogs.Length > 0)
             body.Add(Card(Stack(Text("Cadastros", 16, bold: true), ModuleMenu(catalogs))));

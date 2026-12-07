@@ -66,10 +66,9 @@ public partial class FleetPage
         };
         var selectedTab = tab switch
         {
-            7 when tripsInBar && (pageHistory.FirstOrDefault(i => i is 1 or 6) == 6 || !TabAllowed(1)) => 6,
-            3 or 7 => 1,
+            3 => 1,
             6 when !tripsInBar => 1,
-            8 or 9 => 5,
+            7 or 8 or 9 => 5,
             10 => 4,
             11 => 5,
             _ => tab

@@ -12,16 +12,20 @@ public partial class FleetPage
         Header("Viagens", () => OpenForm("trip"));
         if (store.IsDemo)
             body.Add(Text("As viagens da demonstração ficam neste dispositivo.", 12, Muted));
-        if (Can("route")) body.Add(ModuleMenu(("Rotas", 7)));
         var canSeeAll = store.IsDemo ? role != "Operador/Motorista" : Can("manageFleet");
         var records = store.Data.Trips.Where(t => canSeeAll || t.DriverId == Actor).OrderByDescending(t => t.StartedAt).ToList();
         foreach (var t in records)
         {
             var route = store.Data.Routes.FirstOrDefault(r => r.Id == t.RouteId);
+            var routeText = Text(t.RouteLabel ?? "Rota não encontrada", 13);
+            var stops = route is null ? t.RouteLabel?.Split(" → ", 2) : new[] { route.Origin, route.Destination };
+            if (stops is [var origin, var destination])
+                routeText = RouteHeading(origin, destination, 13);
+            var localStart = new DateTimeOffset(t.StartedAt).ToLocalTime();
             var content = Stack(Row(Text(t.Plate, 16, bold: true), Badge(t.Status)),
-                Text(route?.ToString() ?? t.RouteLabel ?? "Rota não encontrada", 13),
+                routeText,
                 Text($"Motorista: {t.DriverName ?? store.Data.Users.FirstOrDefault(u => u.Id == t.DriverId)?.Name}", 12, Muted),
-                Text($"Início: {t.InitialMileage} km • {t.StartedAt:dd/MM HH:mm}", 12));
+                Text($"Início: {localStart:dd/MM/yyyy HH:mm} • {t.InitialMileage} km", 12));
             if (t.FinalMileage is null) content.Add(Button("Fechar viagem", async () =>
             {
                 var input = await DisplayPromptAsync("Fechar viagem", "Hodômetro final (maior que o inicial)", "Concluir", "Cancelar", keyboard: Keyboard.Numeric);
@@ -46,13 +50,23 @@ public partial class FleetPage
         }
         if (records.Count == 0) body.Add(Empty("Sem viagens para este perfil. Abra uma viagem com um veículo disponível."));
     }
+    private static Label RouteHeading(string origin, string destination, double size, bool bold = false)
+    {
+        var label = Text("", size, bold: bold);
+        label.FormattedText = new FormattedString
+        {
+            Spans = { new Span { Text = origin }, new Span { Text = " → ", FontSize = 22, TextColor = Blue }, new Span { Text = destination } }
+        };
+        return label;
+    }
+
     private void Routes()
     {
         Header("Rotas", () => OpenForm("route"));
         foreach (var route in store.Data.Routes)
         {
-            var card = Stack(Text(route.ToString(), 16, bold: true),
-                Text($"Distância estimada: {route.EstimatedKm.ToString("0.###", Br)} km", 13, Muted));
+            var card = Stack(RouteHeading(route.Origin, route.Destination, 16, bold: true),
+                Text($"Distância estimada: {route.EstimatedKm.ToString("N2", Br)} km", 13, Muted));
             if (!store.IsDemo)
             {
                 AddSyncStatus(card, FleetStore.RoutePrefix + route.Id);

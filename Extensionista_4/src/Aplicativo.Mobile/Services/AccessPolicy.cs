@@ -37,7 +37,7 @@ internal sealed class AccountAccess(string status, IEnumerable<string> modules)
     public bool CanOpenTab(int index) => index switch
     {
         0 => Can("dashboard"),
-        1 => Can("fleet") || Can("route"),
+        1 => Can("fleet"),
         2 => Can("maintenance"),
         3 => Can("manageFleet"),
         4 => Can("finance"),

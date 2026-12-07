@@ -20,8 +20,9 @@ internal sealed class RecordForm : ContentPage
     private readonly Dictionary<string, Entry> inputs = [];
     private readonly Dictionary<string, Picker> choices = [];
     private readonly HashSet<string> optional = [];
-    private readonly DatePicker date = new() { Date = DateTime.Today, MaximumDate = DateTime.Today, Format = "d" };
-    private readonly DatePicker due = new() { Date = DateTime.Today, Format = "d" };
+    private const string FormatoData = "dd'/'MM'/'yyyy";
+    private readonly DatePicker date = new() { Date = DateTime.Today, MaximumDate = DateTime.Today, Format = FormatoData };
+    private readonly DatePicker due = new() { Date = DateTime.Today, Format = FormatoData };
     private readonly Switch hasDue = new();
     private readonly Label error = Text("", 13, Red);
     private readonly Button save;
@@ -120,7 +121,7 @@ internal sealed class RecordForm : ContentPage
                     date.Date = today;
                 }
                 else Payments();
-                Input("cost", "Valor (R$)", "1500,00", true); Choice("paymentStatus", "Status", ["Pendente", "Pago/Recebido"]);
+                Input("cost", "Valor (R$)", "1.500,00", true); Choice("paymentStatus", "Status", ["Pendente", "Pago/Recebido"]);
                 DateField("Data de pagamento/recebimento (se quitado)"); DueField(); Trips(previous?.TripId); Receipt();
                 if (editing is Transaction tx)
                 {
@@ -143,13 +144,13 @@ internal sealed class RecordForm : ContentPage
             case "route":
                 Input("origin", "Origem (cidade/UF)", "São Paulo/SP");
                 Input("destination", "Destino (cidade/UF)", "Campinas/SP");
-                Input("km", "Distância estimada (km)", "99", true);
+                Input("km", "Distância estimada (km)", "99,00", true);
                 inputs["origin"].MaxLength = inputs["destination"].MaxLength = 200;
                 if (editing is RoutePlan existingRoute)
                 {
                     inputs["origin"].Text = existingRoute.Origin;
                     inputs["destination"].Text = existingRoute.Destination;
-                    inputs["km"].Text = existingRoute.EstimatedKm.ToString(CultureInfo.GetCultureInfo("pt-BR"));
+                    inputs["km"].Text = existingRoute.EstimatedKm.ToString("N2", Brazilian);
                 }
                 break;
             case "trip":
@@ -170,14 +171,15 @@ internal sealed class RecordForm : ContentPage
                 Vehicles(true);
                 routeOptions = store.Data.Routes.ToList();
                 Choice("route", "Rota", routeOptions.Select(r => r.ToString()).ToArray());
-                driverOptions = store.Data.Users.Where(u => u.Approved && u.Role == "Operador/Motorista" && (actor != "driver" || u.Id == actor)).ToList();
+                driverOptions = store.Data.Users.Where(u => u.Approved && u.Role == "Operador/Motorista" &&
+                    (actor != "driver" || u.Id == actor) && FleetStore.DriverAvailable(store.Data, u.Id)).ToList();
                 Choice("driver", "Motorista responsável", driverOptions.Select(u => u.Name).ToArray());
                 Input("mileage", "Hodômetro inicial", "0", true); break;
             case "debt":
-                Input("description", "Descrição", "Financiamento do caminhão"); Input("count", "Quantidade de parcelas (1 a 360)", "12", true); Input("cost", "Valor de cada parcela (R$)", "1000,00", true);
+                Input("description", "Descrição", "Financiamento do caminhão"); Input("count", "Quantidade de parcelas (1 a 360)", "12", true); Input("cost", "Valor de cada parcela (R$)", "1.000,00", true);
                 Input("early", "Quitação antecipada (opcional, R$)", "", true, true);
                 categoryOptions = store.Data.Categories.Where(c => c.Active && c.Type == "Saída").ToList();
-                Choice("category", "Categoria da dívida", categoryOptions.Select(c => c.Title).ToArray());
+                Choice("category", "Categoria da Movimentação", categoryOptions.Select(c => c.Title).ToArray());
                 if (store.IsDemo)
                     Payments();
                 else
@@ -203,6 +205,16 @@ internal sealed class RecordForm : ContentPage
     private void Input(string key, string title, string placeholder, bool number = false, bool isOptional = false)
     {
         var entry = new Entry { Placeholder = placeholder, Keyboard = number ? Keyboard.Numeric : Keyboard.Default, TextColor = Ink, PlaceholderColor = Muted, FontSize = 15, MaxLength = 120 };
+        if (key is "cost" or "early" or "capacity" or "liters" or "km")
+        {
+            var twoDecimals = key is "cost" or "early" or "km";
+            entry.Unfocused += (_, _) =>
+            {
+                if (TryDecimal(entry.Text?.Trim() ?? "", out var value) &&
+                    (!twoDecimals || decimal.Round(value, 2) == value))
+                    entry.Text = value.ToString(twoDecimals ? "N2" : "#,##0.############################", Brazilian);
+            };
+        }
         SemanticProperties.SetDescription(entry, title); inputs[key] = entry; if (isOptional) optional.Add(key);
         fields.Add(Stack(Text(title, 13, bold: true), Card(entry, padding: new Thickness(10, 0))));
     }
@@ -430,24 +442,30 @@ internal sealed class RecordForm : ContentPage
     }
     private string Value(string key) => inputs[key].Text?.Trim() ?? "";
     private string Selected(string key) => choices[key].SelectedItem?.ToString() ?? "";
+    private static readonly CultureInfo Brazilian = CultureInfo.GetCultureInfo("pt-BR");
+    private static bool TryDecimal(string text, out decimal value)
+    {
+        value = 0;
+        return Regex.IsMatch(text, @"^(?:[0-9]+|[0-9]{1,3}(?:\.[0-9]{3})+)(?:,[0-9]+)?$") &&
+            decimal.TryParse(text, NumberStyles.AllowDecimalPoint | NumberStyles.AllowThousands, Brazilian, out value);
+    }
+
     private decimal Amount(string key)
     {
-        if (!Regex.IsMatch(Value(key), @"^\d+(?:[,.]\d{1,2})?$")) throw new ArgumentException("Use valores positivos sem separador de milhar (ex.: 1250,50).");
-        if (!decimal.TryParse(Value(key).Replace(',', '.'), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var n) || n <= 0 || n > 999999999) throw new ArgumentException("Informe um valor positivo de até 999.999.999.");
+        if (!TryDecimal(Value(key), out var n) || decimal.Round(n, 2) != n || n <= 0 || n > 999999999)
+            throw new ArgumentException("Informe um valor positivo com até duas casas decimais, por exemplo 1.250,50.");
         return n;
     }
     private decimal Capacity()
     {
-        if (!decimal.TryParse(Value("capacity").Replace(',', '.'), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture,
-                out var capacity) || !ValidacaoVeiculo.CapacidadeValida(capacity))
+        if (!TryDecimal(Value("capacity"), out var capacity) || !ValidacaoVeiculo.CapacidadeValida(capacity))
             throw new ArgumentException("Informe uma capacidade positiva de até 999.999.999,999 toneladas, com no máximo três casas decimais.");
         return capacity;
     }
 
     private decimal FuelMeasurement(string field, Func<decimal, bool> valid, string message)
     {
-        if (!decimal.TryParse(Value(field).Replace(',', '.'), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture,
-                out var value) || !valid(value))
+        if (!TryDecimal(Value(field), out var value) || !valid(value))
             throw new ArgumentException(message);
         return value;
     }
@@ -583,9 +601,8 @@ internal sealed class RecordForm : ContentPage
                     var destination = ValidacaoRota.NormalizarLocal(Value("destination"));
                     if (ValidacaoRota.MesmoLocal(origin, destination))
                         throw new ArgumentException("Origem e destino devem ser diferentes.");
-                    if (!decimal.TryParse(Value("km").Replace(',', '.'), NumberStyles.AllowDecimalPoint,
-                        CultureInfo.InvariantCulture, out var distance) || !ValidacaoRota.DistanciaValida(distance))
-                        throw new ArgumentException("Informe uma distância positiva de até 999.999.999,999 km, com no máximo três casas decimais.");
+                    if (!TryDecimal(Value("km"), out var distance) || !ValidacaoRota.DistanciaValida(distance) || decimal.Round(distance, 2) != distance)
+                        throw new ArgumentException("Informe uma distância positiva de até 999.999.999,99 km, com no máximo duas casas decimais.");
                     var route = new RoutePlan((editing as RoutePlan)?.Id ?? Guid.NewGuid(), origin, destination, distance);
                     if (!store.IsDemo)
                     {

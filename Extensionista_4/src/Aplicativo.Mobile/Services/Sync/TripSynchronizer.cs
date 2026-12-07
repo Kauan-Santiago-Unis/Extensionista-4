@@ -48,7 +48,7 @@ internal sealed class TripSynchronizer(OutboxProcessor outbox, TripApiClient api
                 return (created is not null && created.Id == command.Id && created.VeiculoId == command.VeiculoId &&
                     created.RotaId == command.RotaId && created.MotoristaId == command.MotoristaId &&
                     created.HodometroInicialKm == command.HodometroInicialKm) ||
-                    Failed(operation, Error(status, "O servidor recusou a abertura. Confira a situação do veículo e o hodômetro."));
+                    Failed(operation, Error(status, "O servidor recusou a abertura. Confira a disponibilidade do motorista e do veículo e o hodômetro inicial."));
             }
 
             var id = Guid.Parse(operation.Kind[FleetStore.TripClosePrefix.Length..]);
