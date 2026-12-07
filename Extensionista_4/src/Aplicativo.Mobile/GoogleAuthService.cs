@@ -23,9 +23,7 @@ public sealed class GoogleAuthService
 #endif
     private const string ApiBaseUrl =
 #if ANDROID
-        // O perfil FullStack usa o IIS Express em https://localhost:44380.
-        // Dentro do emulador Android, o computador host é acessado por 10.0.2.2.
-        "https://10.0.2.2:44380";
+        "https://logtrackapi.duckdns.org";
 #elif WINDOWS
         // O perfil FullStack executa a API localmente no IIS Express.
         "https://localhost:44380";
@@ -105,9 +103,6 @@ public sealed class GoogleAuthService
         request.RequestUri = new Uri(new Uri(ApiBaseUrl + "/"), request.RequestUri!);
         if (accessToken is not null)
             request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", accessToken);
-#if ANDROID && DEBUG
-        request.Headers.Host = "localhost:44380";
-#endif
         return _httpClient.SendAsync(request, cancellationToken);
     }
 
@@ -274,17 +269,7 @@ public sealed class GoogleAuthService
 
     private static HttpClient CreateHttpClient()
     {
-#if ANDROID && DEBUG
-        // O certificado de desenvolvimento do IIS Express é emitido para
-        // localhost, enquanto o emulador acessa o host por 10.0.2.2.
-        // Esta exceção existe somente para o teste local em Debug.
-        var handler = new HttpClientHandler
-        {
-            ServerCertificateCustomValidationCallback = (request, _, _, _) =>
-                request?.RequestUri?.Host == "10.0.2.2"
-        };
-        return new HttpClient(handler);
-#elif WINDOWS && DEBUG
+#if WINDOWS && DEBUG
         // O certificado de desenvolvimento do IIS Express é local e só deve
         // ser aceito para o host local durante os testes de desenvolvimento.
         var handler = new HttpClientHandler

@@ -12,8 +12,25 @@ public partial class FleetPage
         Header("Viagens", () => OpenForm("trip"));
         if (store.IsDemo)
             body.Add(Text("As viagens da demonstração ficam neste dispositivo.", 12, Muted));
+        var plateSearch = new SearchBar { Placeholder = "Buscar pela placa do veículo...", Text = tripPlateFilter, FontSize = 14, BackgroundColor = Colors.White, TextColor = Ink, PlaceholderColor = Muted };
+        plateSearch.TextChanged += (_, e) => { tripPlateFilter = e.NewTextValue ?? ""; PopulateTrips(); };
+        body.Add(plateSearch);
+        body.Add(Filters(["Todos", "Em andamento", "Concluída"], tripStatusFilter, value => { tripStatusFilter = value; Render(); }));
+        tripList = new VerticalStackLayout { Spacing = 12 };
+        body.Add(tripList);
+        PopulateTrips();
+    }
+
+    private void PopulateTrips()
+    {
+        tripList.Clear();
         var canSeeAll = store.IsDemo ? role != "Operador/Motorista" : Can("manageFleet");
-        var records = store.Data.Trips.Where(t => canSeeAll || t.DriverId == Actor).OrderByDescending(t => t.StartedAt).ToList();
+        var visibleTrips = store.Data.Trips.Where(t => canSeeAll || t.DriverId == Actor);
+        var plate = tripPlateFilter.Trim();
+        var records = visibleTrips
+            .Where(t => (tripStatusFilter == "Todos" || t.Status == tripStatusFilter) &&
+                (plate.Length == 0 || t.Plate.Contains(plate, StringComparison.OrdinalIgnoreCase)))
+            .OrderByDescending(t => t.StartedAt).ToList();
         foreach (var t in records)
         {
             var route = store.Data.Routes.FirstOrDefault(r => r.Id == t.RouteId);
@@ -46,9 +63,12 @@ public partial class FleetPage
             }
             else if (!store.IsDemo)
                 content.Add(Text("Somente neste dispositivo", 12, Muted));
-            body.Add(Card(content));
+            tripList.Add(Card(content));
         }
-        if (records.Count == 0) body.Add(Empty("Sem viagens para este perfil. Abra uma viagem com um veículo disponível."));
+        if (records.Count == 0)
+            tripList.Add(Empty(visibleTrips.Any()
+                ? "Nenhuma viagem corresponde aos filtros."
+                : "Sem viagens para este perfil. Abra uma viagem com um veículo disponível."));
     }
     private static Label RouteHeading(string origin, string destination, double size, bool bold = false)
     {

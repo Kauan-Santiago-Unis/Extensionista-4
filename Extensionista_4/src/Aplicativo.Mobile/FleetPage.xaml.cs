@@ -20,9 +20,11 @@ public partial class FleetPage : ContentPage
     private bool loaded;
     private int tab;
     private string vehicleFilter = "Todos", maintenanceFilter = "Todos", search = "";
+    private string tripStatusFilter = "Todos", tripPlateFilter = "";
     private DateTime month = new(DateTime.Today.Year, DateTime.Today.Month, 1);
     private VerticalStackLayout body = new();
     private VerticalStackLayout vehicleList = new();
+    private VerticalStackLayout tripList = new();
     private static string Money(decimal value) => value.ToString("C2", Br);
     private static string Date(DateTime value) => value.ToString("dd/MM/yyyy", Br);
 
@@ -246,7 +248,7 @@ public partial class FleetPage : ContentPage
     private void Login()
     {
         Root.Clear(); Root.RowDefinitions.Clear();
-        var mark = Card(Icon("truck", Blue, 42), Color.FromArgb("#E8EEF7"));
+        var mark = Card(new Image { Source = "logo_logtrack.png", WidthRequest = 72, HeightRequest = 72, Aspect = Aspect.AspectFit }, Color.FromArgb("#05183F"));
         mark.HorizontalOptions = LayoutOptions.Center;
         var title = Text("LogTrack", 32, Blue, true); title.HorizontalTextAlignment = TextAlignment.Center;
         var subtitle = Text("Gestão inteligente de frotas", 14, Muted); subtitle.HorizontalTextAlignment = TextAlignment.Center;
@@ -301,7 +303,7 @@ public partial class FleetPage : ContentPage
     private void Header(string title, Action? add = null)
     {
         var label = Text(title, 24, bold: true); SemanticProperties.SetHeadingLevel(label, SemanticHeadingLevel.Level1);
-        View heading = pageHistory.Any(TabAllowed) ? BackHeading(label, () => BackToPrevious()) : label;
+        View heading = tab != 0 && pageHistory.Any(TabAllowed) ? BackHeading(label, () => BackToPrevious()) : label;
         if (add is null) { body.Add(heading); return; }
         var create = Button("+", add);
         create.FontSize = 24;
@@ -331,7 +333,24 @@ public partial class FleetPage : ContentPage
         var input = new SearchBar { Placeholder = "Buscar placa ou modelo...", Text = search, FontSize = 14, BackgroundColor = Colors.White, TextColor = Ink, PlaceholderColor = Muted };
         input.TextChanged += (_, e) => { search = e.NewTextValue ?? ""; PopulateVehicles(); };
         body.Add(input);
-        body.Add(Filters(["Todos", "Disponível", "Em viagem", "Em manutenção", "Inativo"], vehicleFilter, value => { vehicleFilter = value; Render(); }));
+        var statusPicker = new Picker
+        {
+            AutomationId = "fleet-status-filter",
+            ItemsSource = new[] { "Todos", "Disponível", "Em viagem", "Em manutenção", "Inativo" },
+            SelectedItem = vehicleFilter,
+            TextColor = Ink,
+            FontSize = 14,
+            HorizontalOptions = LayoutOptions.Fill
+        };
+        statusPicker.SelectedIndexChanged += (_, _) =>
+        {
+            if (statusPicker.SelectedItem is string status)
+            {
+                vehicleFilter = status;
+                PopulateVehicles();
+            }
+        };
+        body.Add(Card(Stack(Text("Status do veículo", 12, Muted), statusPicker), padding: new Thickness(12, 8)));
         vehicleList = new VerticalStackLayout { Spacing = 12 }; body.Add(vehicleList); PopulateVehicles();
     }
 

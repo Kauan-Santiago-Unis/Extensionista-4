@@ -271,20 +271,6 @@ internal sealed class RecordForm : ContentPage
     {
         vehicleOptions = store.Data.Vehicles.Where(v => (!availableOnly || v.Status == "Disponível") &&
             (!maintenanceReady || v.Status is "Disponível" or "Em manutenção")).ToList();
-        if (kind == "maintenance")
-        {
-            var catalog = vehicleOptions;
-            var search = new SearchBar { Placeholder = "Pesquisar por placa ou modelo" };
-            fields.Add(search);
-            search.TextChanged += (_, e) =>
-            {
-                var selected = choices["plate"].SelectedItem as string;
-                var term = e.NewTextValue?.Trim() ?? "";
-                vehicleOptions = catalog.Where(v => $"{v.Plate} {v.Brand} {v.Model}".Contains(term, StringComparison.OrdinalIgnoreCase)).ToList();
-                choices["plate"].ItemsSource = vehicleOptions.Select(v => v.Plate).ToArray();
-                choices["plate"].SelectedIndex = vehicleOptions.FindIndex(v => v.Plate == selected);
-            };
-        }
         Choice("plate", "Veículo", vehicleOptions.Select(x => x.Plate).ToArray());
     }
     private void Payments() => Choice("payment", "Forma de pagamento", store.Data.PaymentMethods.ToArray());
