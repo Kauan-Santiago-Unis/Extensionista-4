@@ -19,6 +19,7 @@ internal sealed class RecordForm : ContentPage
     private readonly object? editing;
     private readonly Dictionary<string, Entry> inputs = [];
     private readonly Dictionary<string, Picker> choices = [];
+    private readonly Dictionary<string, Button> choiceButtons = [];
     private readonly HashSet<string> optional = [];
     private const string FormatoData = "dd'/'MM'/'yyyy";
     private readonly DatePicker date = new() { Date = DateTime.Today, MaximumDate = DateTime.Today, Format = FormatoData };
@@ -110,7 +111,9 @@ internal sealed class RecordForm : ContentPage
                 break;
             case "transaction":
                 Input("description", "Descrição", "Frete - Cliente ABC"); Choice("type", "Tipo", ["Entrada", "Saída"]);
-                Choice("category", "Categoria", []); choices["type"].SelectedIndexChanged += (_, _) => ReloadCategories();
+                Choice("category", "Categoria", []);
+                UpdateCategoryChoice();
+                choices["type"].SelectedIndexChanged += (_, _) => ReloadCategories();
                 var previous = editing as Transaction;
                 if (IntegratedMovement)
                 {
@@ -184,7 +187,7 @@ internal sealed class RecordForm : ContentPage
                     Payments();
                 else
                     CatalogPayments();
-                fields.Add(Stack(Text("Vencimento da primeira parcela", 13, bold: true), Card(due)));
+                fields.Add(Stack(Text("Vencimento da primeira parcela", 13, bold: true), DateButton(due, "Vencimento da primeira parcela")));
                 var total = Text("Total: R$ 0,00", 18, Blue, true); fields.Add(total);
                 void UpdateTotal(object? s, TextChangedEventArgs e) { try { total.Text = $"Total: {(Integer("count", 1, 360) * Amount("cost")).ToString("C2", CultureInfo.GetCultureInfo("pt-BR"))}"; } catch (ArgumentException) { total.Text = "Preencha quantidade e valor para calcular."; } }
                 inputs["count"].TextChanged += UpdateTotal; inputs["cost"].TextChanged += UpdateTotal; break;
@@ -225,30 +228,23 @@ internal sealed class RecordForm : ContentPage
         {
             Title = prompt,
             ItemsSource = options,
-            TextColor = Ink,
-            FontSize = 15,
-            HorizontalOptions = LayoutOptions.Fill
+            IsVisible = false
         };
-        View control = picker;
-#if WINDOWS
-        picker.Title = null;
-        var hint = Text(prompt, 15, Color.FromArgb("#45556C"));
-        hint.Margin = new Thickness(12, 0, 32, 0);
-        hint.VerticalOptions = LayoutOptions.Center;
-        var openOptions = new TapGestureRecognizer();
-        openOptions.Tapped += (_, _) =>
+        var select = Button(prompt + "  ▾", async () =>
         {
-            picker.Focus();
-            picker.IsOpen = true;
-        };
-        hint.GestureRecognizers.Add(openOptions);
-        AutomationProperties.SetIsInAccessibleTree(hint, false);
-        hint.IsVisible = picker.SelectedIndex < 0;
-        picker.SelectedIndexChanged += (_, _) => hint.IsVisible = picker.SelectedIndex < 0;
-        control = new Grid { Children = { picker, hint } };
-#endif
-        SemanticProperties.SetDescription(picker, title); choices[key] = picker;
-        fields.Add(Stack(Text(title, 13, bold: true), Card(control, padding: new Thickness(16, 8))));
+            if (!picker.IsEnabled) return;
+            var items = picker.ItemsSource?.Cast<string>().ToArray() ?? [];
+            var selected = await SelectionPage.ShowAsync(this, title, items, picker.SelectedIndex);
+            if (selected is int index) picker.SelectedIndex = index;
+        }, true);
+        select.HorizontalOptions = LayoutOptions.Fill;
+        select.SetBinding(IsEnabledProperty, new Binding(nameof(Picker.IsEnabled), source: picker));
+        picker.SelectedIndexChanged += (_, _) =>
+            select.Text = (picker.SelectedItem?.ToString() ?? prompt) + "  ▾";
+        SemanticProperties.SetDescription(select, title);
+        choices[key] = picker;
+        choiceButtons[key] = select;
+        fields.Add(Stack(Text(title, 13, bold: true), select));
     }
     private bool confirmingExit;
     protected override bool OnBackButtonPressed()
@@ -389,12 +385,29 @@ internal sealed class RecordForm : ContentPage
             ? new[] { "Sem categoria" }.Concat(categoryOptions.Select(c => c.Title)).ToArray()
             : categoryOptions.Select(c => c.Title).ToArray();
         choices["category"].SelectedIndex = IntegratedMovement ? 0 : -1;
+        UpdateCategoryChoice();
     }
-    private void DateField(string label) => fields.Add(Stack(Text(label, 13, bold: true), Card(date)));
+
+    private void UpdateCategoryChoice()
+    {
+        var hasType = choices["type"].SelectedItem is "Entrada" or "Saída";
+        var hasCategories = categoryOptions.Count > 0;
+        var enabled = hasType && hasCategories;
+        var picker = choices["category"];
+        var button = choiceButtons["category"];
+        picker.IsEnabled = enabled;
+        button.BackgroundColor = enabled ? Color.FromArgb("#EDF5FF") : Color.FromArgb("#ECEFF3");
+        button.BorderColor = enabled ? Color.FromArgb("#C5DCF4") : Line;
+        button.TextColor = enabled ? Blue : Muted;
+        if (!enabled || picker.SelectedIndex < 0 || IntegratedMovement && picker.SelectedIndex == 0)
+            button.Text = !hasType ? "Selecione um tipo primeiro"
+                : !hasCategories ? "Nenhuma categoria disponível" : "Selecione uma categoria  ▾";
+    }
+    private void DateField(string label) => fields.Add(Stack(Text(label, 13, bold: true), DateButton(date, label)));
     private void DueField()
     {
         fields.Add(Row(Text("Informar vencimento (opcional)", 13), hasDue));
-        var box = Card(due);
+        var box = DateButton(due, "Data de vencimento");
         box.IsVisible = hasDue.IsToggled;
         hasDue.Toggled += (_, e) => box.IsVisible = e.Value; fields.Add(box);
     }

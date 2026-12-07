@@ -15,6 +15,7 @@ public sealed class UsuarioConfiguration : IEntityTypeConfiguration<Usuario>
         builder.Property(x => x.Nome).HasMaxLength(200).IsRequired();
         builder.Property(x => x.FotoUrl).HasMaxLength(2000);
         builder.Property(x => x.Status).HasConversion<string>().HasMaxLength(40).IsRequired();
+        builder.Property(x => x.AcessoNegado).IsRequired().HasDefaultValue(false);
         builder.Property(x => x.CriadoEmUtc).IsRequired();
         builder.Property(x => x.AtualizadoEmUtc).IsRequired();
         builder.Property(x => x.UltimoLoginEmUtc).IsRequired();

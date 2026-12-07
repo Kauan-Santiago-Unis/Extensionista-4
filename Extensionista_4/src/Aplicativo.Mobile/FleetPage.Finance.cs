@@ -2,6 +2,7 @@ using System.Text;
 using Aplicativo.Core.Common.Validation;
 using Aplicativo.Core.Models;
 using Aplicativo.Mobile.Data.Local;
+using Aplicativo.Mobile.Views;
 using static Aplicativo.Mobile.Views.Ui;
 namespace Aplicativo.Mobile;
 
@@ -11,13 +12,13 @@ public partial class FleetPage
     {
         Header("Financeiro", Can("finance") ? async () =>
         {
-            var action = await DisplayActionSheetAsync("Financeiro", "Cancelar", null,
-                "Nova movimentação", "Nova dívida parcelada", "Consultar parcelamentos");
+            var actions = new[] { "Nova movimentação", "Nova dívida parcelada", "Consultar parcelamentos" };
+            var action = await SelectionPage.ShowAsync(this, "Financeiro", actions, -1, showSelection: false);
             switch (action)
             {
-                case "Nova movimentação": OpenForm("transaction"); break;
-                case "Nova dívida parcelada": OpenForm("debt"); break;
-                case "Consultar parcelamentos": Go(10); break;
+                case 0: OpenForm("transaction"); break;
+                case 1: OpenForm("debt"); break;
+                case 2: Go(10); break;
             }
         } : null);
         if (!Can("finance"))
@@ -64,15 +65,24 @@ public partial class FleetPage
 
     private async Task SettleAsync(Transaction item)
     {
-        if (item.Source == FleetStore.DebtInstallmentSource &&
-            !await DisplayAlertAsync("Confirmar pagamento",
-                $"Registrar hoje o pagamento da parcela {store.InstallmentNumber(item)} de {Money(Math.Abs(item.Amount))}?\n{item.Description}",
-                "Registrar pagamento", "Cancelar"))
-            return;
-        if (item.Source == "Manutenção" && store.Data.Maintenances.Any(x => x.Id == item.Id && x.VehicleId.HasValue))
+        if (item.Source == FleetStore.DebtInstallmentSource)
         {
-            await PayMaintenanceAsync(item.Id);
-            return;
+            var description = store.Data.Debts.FirstOrDefault(x => x.Id == item.DebtId)?.Description
+                ?? System.Text.RegularExpressions.Regex.Replace(item.Description, @"\s*\(\d+/\d+\)$", "");
+            var message = $"Deseja registrar o pagamento da parcela {store.InstallmentNumber(item)} de " +
+                $"{Money(Math.Abs(item.Amount))} do {description.Trim().TrimEnd('.', '?')}?";
+            if (!await ConfirmationPage.ShowAsync(this, "Confirmar pagamento", message, "Registrar pagamento"))
+                return;
+        }
+        if (item.Source == "Manutenção" &&
+            store.Data.Maintenances.FirstOrDefault(x => x.Id == item.Id) is { } maintenance)
+        {
+            if (!await ConfirmMaintenanceAsync(maintenance, payment: true)) return;
+            if (maintenance.VehicleId.HasValue)
+            {
+                await PayMaintenanceAsync(item.Id);
+                return;
+            }
         }
         if (!FleetStore.IsApiMovement(item))
         {

@@ -22,6 +22,12 @@ internal sealed class AdministrationApiClient(Func<HttpRequestMessage, Cancellat
     public Task<AuthorizationUserResponse> SaveAccessAsync(Guid id, UpdateUserAccessRequest request, CancellationToken token) =>
         SendAsync<AuthorizationUserResponse>(HttpMethod.Put, $"users/{id:D}/access", token, JsonContent.Create(request));
 
+    public Task<AuthorizationUserResponse> DenyAccessAsync(Guid id, CancellationToken token) =>
+        SendAsync<AuthorizationUserResponse>(HttpMethod.Put, $"users/{id:D}/deny", token);
+
+    public Task<AuthorizationUserResponse> ReopenAccessAsync(Guid id, CancellationToken token) =>
+        SendAsync<AuthorizationUserResponse>(HttpMethod.Put, $"users/{id:D}/reopen", token);
+
     public Task<GroupDetailsResponse> SaveGroupAsync(int? id, SaveGroupRequest request, CancellationToken token) =>
         SendAsync<GroupDetailsResponse>(id.HasValue ? HttpMethod.Put : HttpMethod.Post,
             id.HasValue ? $"groups/{id}" : "groups", token, JsonContent.Create(request));

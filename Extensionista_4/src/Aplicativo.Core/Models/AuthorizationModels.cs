@@ -17,6 +17,7 @@ public sealed class Usuario
     public int? GrupoUsuarioId { get; set; }
     public GrupoUsuario? GrupoUsuario { get; set; }
     public StatusUsuario Status { get; set; } = StatusUsuario.AguardandoAprovacao;
+    public bool AcessoNegado { get; set; }
     public DateTime CriadoEmUtc { get; set; } = DateTime.UtcNow;
     public DateTime AtualizadoEmUtc { get; set; } = DateTime.UtcNow;
     public DateTime UltimoLoginEmUtc { get; set; } = DateTime.UtcNow;

@@ -52,6 +52,7 @@ erDiagram
         string FotoUrl
         int GrupoUsuarioId FK
         string Status
+        bool AcessoNegado
         datetime CriadoEmUtc
         datetime AtualizadoEmUtc
         datetime UltimoLoginEmUtc
@@ -69,6 +70,8 @@ Um `Usuario` pode pertencer a no máximo um grupo. `GrupoUsuarioId` é opcional 
 | `Inativo` | Login recusado com HTTP 403 e sem emissão de novo JWT. |
 
 No fluxo normal, a API cadastra novos usuários como `AguardandoAprovacao` e atualiza os dados de perfil e o último login dos usuários existentes, identificados por `GoogleSubject`. A aprovação automática só ocorre nas condições do bootstrap abaixo.
+
+Uma solicitação já cadastrada pode ser **negada** por um administrador. `AcessoNegado` é uma decisão separada de `StatusUsuario`: ao negar, a API mantém a conta para registro, coloca o status em `AguardandoAprovacao`, retira o grupo e bloqueia imediatamente os módulos, inclusive para JWTs já emitidos. O login Google ainda identifica a pessoa e retorna uma sessão sem permissões, para que o aplicativo mostre “Pedido de acesso negado”. Uma nova tentativa de login não remove a negativa. Somente um administrador pode reabrir a solicitação; ela volta a aguardar aprovação, sem recuperar automaticamente o grupo ou os módulos anteriores.
 
 ## Bootstrap do primeiro administrador
 

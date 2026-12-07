@@ -1,5 +1,6 @@
 using Aplicativo.Core.Application.DTO;
 using Aplicativo.Core.Common.Validation;
+using Aplicativo.Core.Models;
 using Aplicativo.Mobile.Data.Local;
 using Aplicativo.Mobile.Views;
 using static Aplicativo.Mobile.Views.Ui;
@@ -7,6 +8,7 @@ namespace Aplicativo.Mobile;
 
 public partial class FleetPage
 {
+    private string rankingChoice = "Rotas";
     private void Trips()
     {
         Header("Viagens", () => OpenForm("trip"));
@@ -15,7 +17,9 @@ public partial class FleetPage
         var plateSearch = new SearchBar { Placeholder = "Buscar pela placa do veículo...", Text = tripPlateFilter, FontSize = 14, BackgroundColor = Colors.White, TextColor = Ink, PlaceholderColor = Muted };
         plateSearch.TextChanged += (_, e) => { tripPlateFilter = e.NewTextValue ?? ""; PopulateTrips(); };
         body.Add(plateSearch);
-        body.Add(Filters(["Todos", "Em andamento", "Concluída"], tripStatusFilter, value => { tripStatusFilter = value; Render(); }));
+        body.Add(StatusFilter("Status da viagem", tripStatusFilter,
+            ["Todos", "Em andamento", "Concluída"], value => { tripStatusFilter = value; Render(); },
+            "trip-status-filter"));
         tripList = new VerticalStackLayout { Spacing = 12 };
         body.Add(tripList);
         PopulateTrips();
@@ -45,15 +49,15 @@ public partial class FleetPage
                 Text($"Início: {localStart:dd/MM/yyyy HH:mm} • {t.InitialMileage} km", 12));
             if (t.FinalMileage is null) content.Add(Button("Fechar viagem", async () =>
             {
-                var input = await DisplayPromptAsync("Fechar viagem", "Hodômetro final (maior que o inicial)", "Concluir", "Cancelar", keyboard: Keyboard.Numeric);
-                if (input is null) return;
-                if (!int.TryParse(input, out var final)) { await DisplayAlertAsync("Valor inválido", "Informe um hodômetro inteiro.", "OK"); return; }
+                var routeName = route is null ? t.RouteLabel ?? "Rota não encontrada" : $"{route.Origin} → {route.Destination}";
+                var final = await CloseTripPage.ShowAsync(this, t, routeName);
+                if (final is not int endMileage) return;
                 if (t.VehicleId.HasValue)
                 {
-                    await UpdateCatalogStatusAsync("trips", () => store.CloseTripAsync(t.Id, final, Can("manageFleet")));
+                    await UpdateCatalogStatusAsync("trips", () => store.CloseTripAsync(t.Id, endMileage, Can("manageFleet")));
                     return;
                 }
-                await Mutate("trips", d => { var current = d.Trips.Single(x => x.Id == t.Id); if (role == "Operador/Motorista" && current.DriverId != Actor) throw new ArgumentException("Acesso negado a esta viagem."); FleetStore.FinishTrip(d, t.Id, final); }, "trip-finish");
+                await Mutate("trips", d => { var current = d.Trips.Single(x => x.Id == t.Id); if (role == "Operador/Motorista" && current.DriverId != Actor) throw new ArgumentException("Acesso negado a esta viagem."); FleetStore.FinishTrip(d, t.Id, endMileage); }, "trip-finish");
             }));
             else content.Add(Text($"Final: {t.FinalMileage} km • Rodados: {t.Distance} km", 13, Blue, true));
             if (t.VehicleId.HasValue)
@@ -99,7 +103,9 @@ public partial class FleetPage
     private void Maintenances()
     {
         Header("Manutenções", () => OpenForm("maintenance"));
-        body.Add(Filters(["Todos", "Pendentes", "Concluídas"], maintenanceFilter, value => { maintenanceFilter = value; Render(); }));
+        body.Add(StatusFilter("Status da manutenção", maintenanceFilter,
+            ["Todos", "Pendentes", "Concluídas"], value => { maintenanceFilter = value; Render(); },
+            "maintenance-status-filter"));
         var records = store.Data.Maintenances.Where(m => maintenanceFilter == "Todos" || m.Status == (maintenanceFilter == "Pendentes" ? "Pendente" : "Concluída")).OrderByDescending(m => m.Date).ToList();
         foreach (var m in records)
         {
@@ -108,22 +114,33 @@ public partial class FleetPage
             {
                 if (m.Status == "Pendente")
                     content.Add(Button("Concluir serviço", async () =>
-                        await UpdateCatalogStatusAsync("maintenance", () => store.CompleteMaintenanceAsync(m.Id)), true));
+                    {
+                        if (!await ConfirmMaintenanceAsync(m, payment: false)) return;
+                        await UpdateCatalogStatusAsync("maintenance", () => store.CompleteMaintenanceAsync(m.Id));
+                    }, true));
                 if (m.PaymentStatus == "Pendente")
-                    content.Add(Button("Registrar pagamento hoje", async () => await PayMaintenanceAsync(m.Id), true));
+                    content.Add(Button("Registrar pagamento hoje", async () =>
+                    {
+                        if (await ConfirmMaintenanceAsync(m, payment: true)) await PayMaintenanceAsync(m.Id);
+                    }, true));
                 AddMaintenanceSyncStatus(content, m.Id);
             }
             else
             {
                 if (!store.IsDemo) content.Add(Text("Somente neste dispositivo", 12, Muted));
-                if (m.Status == "Pendente") content.Add(Button("Concluir serviço", async () => await Mutate("maintenance", d =>
+                if (m.Status == "Pendente") content.Add(Button("Concluir serviço", async () =>
                 {
-                    var current = d.Maintenances.Single(x => x.Id == m.Id);
-                    d.Maintenances[d.Maintenances.IndexOf(current)] = current with { Status = "Concluída" };
-                    var v = d.Vehicles.Single(x => x.Plate == current.Plate);
-                    if (!d.Maintenances.Any(x => x.Plate == current.Plate && x.Status == "Pendente"))
-                        d.Vehicles[d.Vehicles.IndexOf(v)] = v with { Status = "Disponível" };
-                }, "maintenance-complete"), true));
+                    if (!await ConfirmMaintenanceAsync(m, payment: false)) return;
+                    await Mutate("maintenance", d =>
+                    {
+                        var current = d.Maintenances.Single(x => x.Id == m.Id);
+                        if (current.Status != "Pendente") throw new ArgumentException("Esta manutenção já foi concluída.");
+                        d.Maintenances[d.Maintenances.IndexOf(current)] = current with { Status = "Concluída" };
+                        var v = d.Vehicles.Single(x => x.Plate == current.Plate);
+                        if (!d.Maintenances.Any(x => x.Plate == current.Plate && x.Status == "Pendente"))
+                            d.Vehicles[d.Vehicles.IndexOf(v)] = v with { Status = "Disponível" };
+                    }, "maintenance-complete");
+                }, true));
             }
             body.Add(Card(content));
         }
@@ -131,6 +148,17 @@ public partial class FleetPage
     }
     private Task PayMaintenanceAsync(Guid id) => UpdateCatalogStatusAsync("maintenance",
         () => store.PayMaintenanceAsync(id, ValidacaoFinanceira.DataLocal(DateTime.UtcNow)));
+
+    private Task<bool> ConfirmMaintenanceAsync(Maintenance maintenance, bool payment) =>
+        payment
+            ? ConfirmationPage.ShowAsync(this, "Confirmar pagamento",
+                $"Deseja registrar o pagamento de {Money(maintenance.Cost)} da manutenção " +
+                $"{maintenance.Description} do veículo {maintenance.Plate}?",
+                "Registrar pagamento")
+            : ConfirmationPage.ShowAsync(this, "Concluir manutenção",
+                $"Deseja marcar a manutenção {maintenance.Description} do veículo {maintenance.Plate} como concluída?",
+                "Concluir manutenção", "✓",
+                "O status do serviço será atualizado. O pagamento é registrado separadamente.");
 
     private void AddMaintenanceSyncStatus(VerticalStackLayout card, Guid id)
     {
@@ -193,15 +221,21 @@ public partial class FleetPage
                     Row(Text(highest.Rota, 16, bold: true), Text(Money(highest.CustoTotal), 16, Blue, true)))));
             else
                 body.Add(Text("Nenhum custo vinculado às rotas do período.", 12, Muted));
-            body.Add(Text("Rotas por lucro acumulado", 16, bold: true));
-            if (report.RotasPorLucro.Count == 0)
-                body.Add(Empty("Vincule receitas ou despesas às viagens para calcular o resultado das rotas."));
-            foreach (var route in report.RotasPorLucro)
-                body.Add(Card(Row(Text(route.Rota), Text(Money(route.Lucro), 16, route.Lucro < 0 ? Red : Green))));
-
-            if (report.VeiculosPorCusto.Count > 0)
+            body.Add(Text("Rankings do período", 16, bold: true));
+            body.Add(Filters(["Rotas", "Veículos"], rankingChoice, value => { rankingChoice = value; Render(); }));
+            if (rankingChoice == "Rotas")
             {
-                body.Add(Text("Top 3 veículos por maior custo/km", 16, bold: true));
+                body.Add(Text("Top 3 rotas por lucro acumulado", 14, Muted));
+                if (report.RotasPorLucro.Count == 0)
+                    body.Add(Empty("Vincule receitas ou despesas às viagens para calcular o resultado das rotas."));
+                foreach (var route in report.RotasPorLucro)
+                    body.Add(Card(Row(Text(route.Rota), Text(Money(route.Lucro), 16, route.Lucro < 0 ? Red : Green))));
+            }
+            else
+            {
+                body.Add(Text("Top 3 veículos por maior custo/km", 14, Muted));
+                if (report.VeiculosPorCusto.Count == 0)
+                    body.Add(Empty("Sem custos por quilômetro para os veículos neste período."));
                 foreach (var vehicle in report.VeiculosPorCusto)
                     body.Add(Card(Row(Text(vehicle.Placa), Text(Money(vehicle.CustoPorKm) + "/km", 16, Blue))));
             }

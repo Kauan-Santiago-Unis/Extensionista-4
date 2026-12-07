@@ -14,21 +14,26 @@ internal sealed class AdministrationPage : ContentPage
     private readonly Func<bool> allowed;
     private readonly Func<Task> refreshAccess;
     private readonly VerticalStackLayout body = new() { Spacing = 16, Padding = 20, MaximumWidthRequest = 760 };
+    private readonly VerticalStackLayout results = new() { Spacing = 16 };
     private AuthorizationUserResponse[] users = [];
     private GroupDetailsResponse[] groups = [];
     private ModuleAdminResponse[] modules = [];
     private Pane pane;
+    private string searchText = string.Empty;
+    private string statusFilter = "Todos";
     private bool loaded;
     private bool busy;
     private bool editing;
     private Func<bool>? requiredFieldReady;
     private Button? saveButton;
 
-    public AdministrationPage(AdministrationApiClient api, Func<bool> allowed, Func<Task> refreshAccess)
+    public AdministrationPage(AdministrationApiClient api, Func<bool> allowed, Func<Task> refreshAccess,
+        int initialSection = 0)
     {
         this.api = api;
         this.allowed = allowed;
         this.refreshAccess = refreshAccess;
+        pane = (Pane)Math.Clamp(initialSection, 0, 2);
         BackgroundColor = Ui.Background;
         Content = new ScrollView { Content = body };
         Shell();
@@ -43,11 +48,27 @@ internal sealed class AdministrationPage : ContentPage
         await ReloadAsync();
     }
 
-    private void Shell()
+    private void Shell(bool showAdd = false)
     {
         editing = false;
         body.Clear();
-        body.Add(BackHeading(Text("Administração", 24, bold: true), async () => await Navigation.PopModalAsync()));
+        var title = pane switch { Pane.Users => "Usuários", Pane.Groups => "Grupos", _ => "Módulos" };
+        var heading = BackHeading(Text(title, 24, bold: true), async () => await Navigation.PopModalAsync());
+        if (!showAdd || pane == Pane.Users)
+        {
+            body.Add(heading);
+            return;
+        }
+        var add = Button("+", () =>
+        {
+            if (pane == Pane.Groups) EditGroup(null); else EditModule(null);
+        });
+        add.FontSize = 24;
+        add.Padding = 0;
+        add.WidthRequest = 48;
+        add.HeightRequest = 48;
+        SemanticProperties.SetDescription(add, pane == Pane.Groups ? "Novo grupo" : "Novo módulo");
+        body.Add(Row(heading, add));
     }
 
     private Task ReloadAsync() => RunAsync(LoadAsync, loading: true);
@@ -81,51 +102,90 @@ internal sealed class AdministrationPage : ContentPage
 
     private void ShowLists()
     {
-        Shell();
-        body.Add(new FlexLayout
+        Shell(showAdd: true);
+        var search = new SearchBar
         {
-            Wrap = Microsoft.Maui.Layouts.FlexWrap.Wrap,
-            Children =
+            Placeholder = pane switch
             {
-                PaneButton("Usuários", Pane.Users),
-                PaneButton("Grupos", Pane.Groups),
-                PaneButton("Módulos", Pane.Modules)
-            }
-        });
+                Pane.Users => "Buscar nome, e-mail ou grupo...",
+                Pane.Groups => "Buscar nome ou descrição...",
+                _ => "Buscar nome, código ou descrição..."
+            },
+            Text = searchText,
+            FontSize = 14,
+            BackgroundColor = Colors.White,
+            TextColor = Ink,
+            PlaceholderColor = Muted
+        };
+        search.TextChanged += (_, e) => { searchText = e.NewTextValue ?? string.Empty; PopulateLists(); };
+        body.Add(search);
+
+        string[] statuses = pane == Pane.Users
+            ? ["Todos", "Aguardando aprovação", "Negado", "Ativo", "Inativo"]
+            : ["Todos", "Ativo", "Inativo"];
+        Button statusButton = null!;
+        statusButton = Button(statusFilter + "  ▾", async () =>
+        {
+            var index = await SelectionPage.ShowAsync(this, "Filtrar por status", statuses,
+                Array.IndexOf(statuses, statusFilter));
+            if (index is not int selected) return;
+            statusFilter = statuses[selected];
+            statusButton.Text = statusFilter + "  ▾";
+            PopulateLists();
+        }, true);
+        body.Add(Stack(Text("Status", 13, Muted), statusButton));
+        body.Add(results);
+        PopulateLists();
+    }
+
+    private void PopulateLists()
+    {
+        results.Clear();
+        var query = searchText.Trim();
         switch (pane)
         {
             case Pane.Users:
-                foreach (var user in users.OrderByDescending(x => x.Status == nameof(StatusUsuario.AguardandoAprovacao)))
-                    body.Add(Card(Stack(Row(Text(user.Name, 16, bold: true), Badge(StatusLabel(user.Status))),
+                var filteredUsers = users.Where(x =>
+                    (statusFilter == "Todos" || UserStatusLabel(x) == statusFilter) &&
+                    (query.Length == 0 || Contains(x.Name, query) || Contains(x.Email, query) || Contains(x.Group?.Name, query)))
+                    .OrderByDescending(x => x.AccessDenied || x.Status == nameof(StatusUsuario.AguardandoAprovacao)).ToArray();
+                foreach (var user in filteredUsers)
+                    results.Add(Card(Stack(Row(Text(user.Name, 16, bold: true), Badge(UserStatusLabel(user))),
                         Text(user.Email, 13, Muted), Text(user.Group?.Name ?? "Sem grupo", 13, Muted),
                         Button("Editar acesso", () => EditUser(user), true))));
-                if (users.Length == 0) body.Add(Empty("Nenhum usuário cadastrado."));
+                if (filteredUsers.Length == 0) results.Add(Empty(users.Length == 0
+                    ? "Nenhum usuário cadastrado." : "Nenhum usuário corresponde aos filtros."));
                 break;
             case Pane.Groups:
-                body.Add(Button("Novo grupo", () => EditGroup(null)));
-                foreach (var group in groups)
-                    body.Add(Card(Stack(Row(Text(group.Name, 16, bold: true), Badge(group.Active ? "Ativo" : "Inativo")),
+                var filteredGroups = groups.Where(x =>
+                    MatchesStatus(x.Active) &&
+                    (query.Length == 0 || Contains(x.Name, query) || Contains(x.Description, query))).ToArray();
+                foreach (var group in filteredGroups)
+                    results.Add(Card(Stack(Row(Text(group.Name, 16, bold: true), Badge(group.Active ? "Ativo" : "Inativo")),
                         Text($"{group.Modules.Count} módulo(s) vinculado(s)", 13, Muted),
                         Button("Editar grupo", () => EditGroup(group), true),
                         Button("Módulos do grupo", () => EditGroupModules(group), true))));
+                if (filteredGroups.Length == 0) results.Add(Empty(groups.Length == 0
+                    ? "Nenhum grupo cadastrado." : "Nenhum grupo corresponde aos filtros."));
                 break;
             case Pane.Modules:
-                body.Add(Button("Novo módulo", () => EditModule(null)));
-                foreach (var module in modules)
-                    body.Add(Card(Stack(Row(Text(module.Name, 16, bold: true), Badge(module.Active ? "Ativo" : "Inativo")),
+                var filteredModules = modules.Where(x =>
+                    MatchesStatus(x.Active) &&
+                    (query.Length == 0 || Contains(x.Name, query) || Contains(x.Code, query) || Contains(x.Description, query))).ToArray();
+                foreach (var module in filteredModules)
+                    results.Add(Card(Stack(Row(Text(module.Name, 16, bold: true), Badge(module.Active ? "Ativo" : "Inativo")),
                         Button("Editar módulo", () => EditModule(module), true))));
+                if (filteredModules.Length == 0) results.Add(Empty(modules.Length == 0
+                    ? "Nenhum módulo cadastrado." : "Nenhum módulo corresponde aos filtros."));
                 break;
         }
     }
 
-    private void Select(Pane selected) { pane = selected; ShowLists(); }
+    private bool MatchesStatus(bool active) => statusFilter == "Todos" ||
+        (active ? "Ativo" : "Inativo") == statusFilter;
 
-    private Button PaneButton(string label, Pane target)
-    {
-        var button = Button(label, () => Select(target), pane != target);
-        button.Margin = new Thickness(0, 0, 6, 4);
-        return button;
-    }
+    private static bool Contains(string? value, string query) =>
+        value?.Contains(query, StringComparison.OrdinalIgnoreCase) == true;
 
     private void Editor(string title)
     {
@@ -162,6 +222,19 @@ internal sealed class AdministrationPage : ContentPage
     {
         Editor(user.Name);
         body.Add(Text(user.Email, 13, Muted));
+        if (user.AccessDenied)
+        {
+            body.Add(Card(Stack(Text("Pedido de acesso negado", 17, bold: true),
+                Text("Esta conta não tem acesso aos módulos do LogTrack. Reabra a solicitação para permitir uma nova análise.", 14, Muted))));
+            body.Add(Button("Reabrir solicitação", async () =>
+            {
+                if (!await ConfirmationPage.ShowAsync(this, "Reabrir solicitação",
+                    $"Deseja reabrir a solicitação de {user.Name} ({user.Email})? O acesso continuará pendente até a aprovação.",
+                    "Reabrir solicitação", "↺", "A conta voltará a aguardar aprovação.")) return;
+                await RunAsync(async token => { await api.ReopenAccessAsync(user.Id, token); }, reloadAfterSave: true);
+            }));
+            return;
+        }
         var validGroups = groups.Where(x => x.Active || x.Id == user.Group?.Id).ToArray();
         var group = new Picker { ItemsSource = new[] { "Sem grupo" }.Concat(validGroups.Select(x => x.Name + (x.Active ? "" : " (inativo)"))).ToArray(),
             SelectedIndex = Array.FindIndex(validGroups, x => x.Id == user.Group?.Id) + 1 };
@@ -177,6 +250,13 @@ internal sealed class AdministrationPage : ContentPage
             var groupId = group.SelectedIndex > 0 ? validGroups[group.SelectedIndex - 1].Id : (int?)null;
             await api.SaveAccessAsync(user.Id, new(values[status.SelectedIndex], groupId), token);
         });
+        body.Add(Button("Negar acesso", async () =>
+        {
+            if (!await ConfirmationPage.ShowAsync(this, "Negar acesso",
+                $"Deseja negar o acesso de {user.Name} ({user.Email})? A conta perderá imediatamente o acesso aos módulos, inclusive em sessões abertas.",
+                "Negar acesso", "×", "A solicitação poderá ser reaberta por um administrador.")) return;
+            await RunAsync(async token => { await api.DenyAccessAsync(user.Id, token); }, reloadAfterSave: true);
+        }, true));
     }
 
     private void EditGroup(GroupDetailsResponse? group)
@@ -228,9 +308,8 @@ internal sealed class AdministrationPage : ContentPage
         var options = selection.ItemsSource.Cast<string>().ToArray();
         var button = Button("", async () =>
         {
-            var chosen = await DisplayActionSheetAsync(label, "Cancelar", null, options);
-            var index = Array.IndexOf(options, chosen);
-            if (index >= 0) selection.SelectedIndex = index;
+            var index = await SelectionPage.ShowAsync(this, label, options, selection.SelectedIndex);
+            if (index is int chosen) selection.SelectedIndex = chosen;
         }, true);
         void Update()
         {
@@ -327,6 +406,9 @@ internal sealed class AdministrationPage : ContentPage
         }
         finally { body.IsEnabled = true; busy = false; }
     }
+
+    private static string UserStatusLabel(AuthorizationUserResponse user) =>
+        user.AccessDenied ? "Negado" : StatusLabel(user.Status);
 
     private static string StatusLabel(string status) => status == nameof(StatusUsuario.AguardandoAprovacao) ? "Aguardando aprovação" : status;
 }

@@ -538,6 +538,11 @@ namespace Aplicativo.Api.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<bool>("AcessoNegado")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
+
                     b.Property<DateTime>("AtualizadoEmUtc")
                         .HasColumnType("datetime2");
 

@@ -56,7 +56,7 @@ public sealed class AuthController(
         var user = await userAuthorizationService.GetByIdAsync(userId, cancellationToken);
         if (user is null)
             return Unauthorized(new { message = "O usuário da sessão não foi encontrado." });
-        if (user.Status == StatusUsuario.Inativo)
+        if (user.Status == StatusUsuario.Inativo && !user.AcessoNegado)
             return StatusCode(StatusCodes.Status403Forbidden, new { message = "O usuário está inativo." });
 
         return Ok(UserResponse.From(user));
@@ -72,11 +72,12 @@ public sealed record UserResponse(
     string Picture,
     string Status,
     GroupResponse? Group,
-    IReadOnlyList<ModuleResponse> Modules)
+    IReadOnlyList<ModuleResponse> Modules,
+    bool AccessDenied)
 {
     public static UserResponse From(Usuario user)
     {
-        var modules = user.Status == StatusUsuario.Ativo && user.GrupoUsuario is { Ativo: true } activeGroup
+        var modules = !user.AcessoNegado && user.Status == StatusUsuario.Ativo && user.GrupoUsuario is { Ativo: true } activeGroup
             ? activeGroup.GrupoUsuarioModulos
             .Where(x => x.Modulo.Ativo)
             .Select(x => new ModuleResponse(x.Modulo.Codigo, x.Modulo.Nome))
@@ -95,7 +96,8 @@ public sealed record UserResponse(
             user.FotoUrl ?? string.Empty,
             user.Status.ToString(),
             group,
-            modules);
+            modules,
+            user.AcessoNegado);
     }
 }
 

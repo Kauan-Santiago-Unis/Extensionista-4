@@ -14,6 +14,7 @@ internal static class AdministrationChecks
         var driver = new AccountAccess("Ativo", ["viagens"]);
         var pending = new AccountAccess("AguardandoAprovacao", ["ADMINISTRACAO", "FINANCEIRO", "VIAGENS"]);
         var inactive = new AccountAccess("Inativo", ["ADMINISTRACAO", "VIAGENS"]);
+        var denied = new AccountAccess("AcessoNegado", ["ADMINISTRACAO", "VIAGENS"]);
         check(admin.Can("admin") && admin.Can("logisticsDashboard") && admin.StartTab == 0 && admin.CanOpenTab(1) && admin.CanOpenTab(4) && admin.CanOpenTab(6),
             "Administrator navigation follows the granted modules");
         check(fleet.StartTab == 0 && fleet.Can("logisticsDashboard") && fleet.CanOpenTab(1) && fleet.CanOpenTab(6) &&
@@ -24,8 +25,8 @@ internal static class AdministrationChecks
             "Finance navigation excludes fleet, trips and administration");
         check(driver.StartTab == 6 && !driver.Can("logisticsDashboard") && driver.CanOpenTab(6) && !driver.CanOpenTab(0) && !driver.CanOpenTab(4) &&
             !driver.CanOpenTab(1) && !driver.Can("admin"), "Driver opens directly in trips without dashboard or finance");
-        check(!pending.CanOpenTab(6) && !pending.Can("admin") && !inactive.Can("admin"),
-            "Pending and inactive users cannot open active modules even with cached grants");
+        check(!pending.CanOpenTab(6) && !pending.Can("admin") && !inactive.Can("admin") && !denied.Can("admin"),
+            "Pending, inactive and denied users cannot open active modules even with cached grants");
 
         if (Environment.GetEnvironmentVariable("LOGTRACK_ADMIN_TEST_URL") is not { } url)
             return;
@@ -102,6 +103,20 @@ internal static class AdministrationChecks
         await api.SaveAccessAsync(pendingId, new("Inativo", group.Id), token);
         check(await GetStatus(pendingHttp, "api/auth/me") == HttpStatusCode.Forbidden,
             "User deactivation blocks session refresh");
+
+        var rejected = await api.DenyAccessAsync(pendingId, token);
+        profile = await pendingHttp.GetFromJsonAsync<Profile>("api/auth/me", token);
+        check(rejected is { AccessDenied: true, Status: "AguardandoAprovacao", Group: null } &&
+            profile is { AccessDenied: true, Modules.Count: 0 } &&
+            await GetStatus(pendingHttp, "api/viagens") == HttpStatusCode.Forbidden,
+            "Denied access removes grants from an existing session and exposes the denial to the app");
+
+        var reopened = await api.ReopenAccessAsync(pendingId, token);
+        profile = await pendingHttp.GetFromJsonAsync<Profile>("api/auth/me", token);
+        check(reopened is { AccessDenied: false, Status: "AguardandoAprovacao", Group: null } &&
+            profile is { AccessDenied: false, Status: "AguardandoAprovacao" } &&
+            await GetStatus(pendingHttp, "api/viagens") == HttpStatusCode.Forbidden,
+            "Reopened access returns to approval without restoring module grants");
     }
 
     private static HttpClient Client(Uri uri, string tokenVariable)
@@ -120,6 +135,6 @@ internal static class AdministrationChecks
 
     private static HttpStatusCode Expected(bool allowed) => allowed ? HttpStatusCode.OK : HttpStatusCode.Forbidden;
 
-    private sealed record Profile(string Status, IReadOnlyList<Module> Modules);
+    private sealed record Profile(string Status, IReadOnlyList<Module> Modules, bool AccessDenied);
     private sealed record Module(string Code);
 }

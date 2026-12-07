@@ -192,7 +192,8 @@ public sealed class AuthorizationController(
                 x.Email,
                 x.Nome,
                 x.Status.ToString(),
-                x.GrupoUsuario == null ? null : new GroupResponse(x.GrupoUsuario.Id, x.GrupoUsuario.Nome)))
+                x.GrupoUsuario == null ? null : new GroupResponse(x.GrupoUsuario.Id, x.GrupoUsuario.Nome),
+                x.AcessoNegado))
             .ToArrayAsync(cancellationToken);
         return Ok(result);
     }
@@ -210,6 +211,8 @@ public sealed class AuthorizationController(
             return NotFound();
         if (!Enum.TryParse<StatusUsuario>(request.Status, true, out var status) || !Enum.IsDefined(status))
             return BadRequest(new { message = "StatusUsuario inválido." });
+        if (user.AcessoNegado)
+            return Conflict(new { message = "Reabra a solicitação antes de alterar o acesso deste usuário." });
 
         GrupoUsuario? group = null;
         if (request.GroupId.HasValue)
@@ -229,7 +232,41 @@ public sealed class AuthorizationController(
             user.Email,
             user.Nome,
             user.Status.ToString(),
-            group is null ? null : new GroupResponse(group.Id, group.Nome)));
+            group is null ? null : new GroupResponse(group.Id, group.Nome),
+            user.AcessoNegado));
+    }
+
+    [HttpPut("users/{id:guid}/deny")]
+    public async Task<ActionResult<AuthorizationUserResponse>> DenyUserAccess(Guid id, CancellationToken cancellationToken)
+    {
+        if (ModuleAuthorization.ObterUsuarioId(User) == id)
+            return BadRequest(new { message = "Não é possível negar seu próprio acesso." });
+
+        var user = await db.Usuarios.SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
+        if (user is null) return NotFound();
+
+        user.AcessoNegado = true;
+        user.Status = StatusUsuario.AguardandoAprovacao;
+        user.GrupoUsuarioId = null;
+        user.AtualizadoEmUtc = DateTime.UtcNow;
+        await db.SaveChangesAsync(cancellationToken);
+        return Ok(new AuthorizationUserResponse(user.Id, user.Email, user.Nome,
+            user.Status.ToString(), null, true));
+    }
+
+    [HttpPut("users/{id:guid}/reopen")]
+    public async Task<ActionResult<AuthorizationUserResponse>> ReopenUserAccess(Guid id, CancellationToken cancellationToken)
+    {
+        var user = await db.Usuarios.SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
+        if (user is null) return NotFound();
+
+        user.AcessoNegado = false;
+        user.Status = StatusUsuario.AguardandoAprovacao;
+        user.GrupoUsuarioId = null;
+        user.AtualizadoEmUtc = DateTime.UtcNow;
+        await db.SaveChangesAsync(cancellationToken);
+        return Ok(new AuthorizationUserResponse(user.Id, user.Email, user.Nome,
+            user.Status.ToString(), null, false));
     }
 
     private static GroupDetailsResponse ToResponse(GrupoUsuario group) => new(

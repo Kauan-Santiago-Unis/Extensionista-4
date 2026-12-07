@@ -6,4 +6,4 @@ public sealed record GroupDetailsResponse(int Id, string Name, string? Descripti
 
 public sealed record ModuleAdminResponse(int Id, string Code, string Name, string? Description, bool Active);
 
-public sealed record AuthorizationUserResponse(Guid Id, string Email, string Name, string Status, GroupResponse? Group);
+public sealed record AuthorizationUserResponse(Guid Id, string Email, string Name, string Status, GroupResponse? Group, bool AccessDenied);

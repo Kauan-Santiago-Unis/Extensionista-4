@@ -20,7 +20,7 @@ public static class ModuleAuthorization
 
     internal static IQueryable<Usuario> UsuariosComModulo(LogTrackDbContext db, string codigo) =>
         db.Usuarios
-            .Where(x => x.Status == StatusUsuario.Ativo && x.GrupoUsuario != null && x.GrupoUsuario.Ativo)
+            .Where(x => !x.AcessoNegado && x.Status == StatusUsuario.Ativo && x.GrupoUsuario != null && x.GrupoUsuario.Ativo)
             .Where(x => x.GrupoUsuario!.GrupoUsuarioModulos.Any(m => m.Modulo.Ativo && m.Modulo.Codigo == codigo));
 }
 

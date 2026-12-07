@@ -25,9 +25,14 @@ public partial class FleetPage
     private void PendingApproval()
     {
         Root.Clear(); Root.RowDefinitions.Clear();
-        var status = session?.User.EffectiveStatus == "Inativo" ? "Sua conta está inativa." : "Sua identidade foi autenticada, mas a conta ainda aguarda aprovação e atribuição de grupo.";
-        var panel = Stack(Text(session?.User.EffectiveStatus == "Inativo" ? "Acesso bloqueado" : "Aguardando aprovação", 25, Blue, true), Text(session?.Name ?? "Conta Google", 18), Text(status, 15, Muted));
-        panel.Add(Button("Verificar aprovação", async () => await RefreshAccessAsync(showResult: true)));
+        var denied = session?.User.AccessDenied == true;
+        var inactive = session?.User.EffectiveStatus == "Inativo";
+        var title = denied ? "Pedido de acesso negado" : inactive ? "Acesso bloqueado" : "Aguardando aprovação";
+        var status = denied
+            ? "Um administrador negou sua solicitação de acesso ao LogTrack. Se acredita que houve um engano, entre em contato com a administração."
+            : inactive ? "Sua conta está inativa." : "Sua identidade foi autenticada, mas a conta ainda aguarda aprovação e atribuição de grupo.";
+        var panel = Stack(Text(title, 25, Blue, true), Text(session?.Name ?? "Conta Google", 18), Text(status, 15, Muted));
+        panel.Add(Button(denied ? "Verificar acesso" : "Verificar aprovação", async () => await RefreshAccessAsync(showResult: true)));
         panel.Add(Button("Sair", async () => await SignOutAsync(), true));
         panel.Padding = 28; panel.MaximumWidthRequest = 500; Root.Add(new ScrollView { Content = panel });
     }
@@ -81,7 +86,19 @@ public partial class FleetPage
         }
         if (Can("admin") && session is null) { body.Add(Button("Dados da empresa", () => OpenForm("company"), true)); body.Add(Button("Usuários da demonstração", () => Go(11), true)); }
         if (session is not null && Can("admin"))
-            body.Add(Button("Administração", async () => await OpenAdministrationAsync()));
+        {
+            Button AdminLink(string label, string glyph, int section)
+            {
+                var link = Button(label, async () => await OpenAdministrationAsync(section), true);
+                link.ImageSource = LucideIcon(glyph);
+                link.ContentLayout = new(Microsoft.Maui.Controls.Button.ButtonContentLayout.ImagePosition.Left, 8);
+                return link;
+            }
+            body.Add(Card(Stack(Text("Administração", 16, bold: true),
+                AdminLink("Usuários", "\uE462", 0),
+                AdminLink("Grupos", "\uE35C", 1),
+                AdminLink("Módulos", "\uE1C1", 2))));
+        }
         if (session is null && role != "Operador/Motorista") body.Add(Button("Nome da demonstração", () => OpenForm("profile"), true));
         body.Add(VisualSettingsCard());
         var catalogs = new[] { ("Categorias financeiras", 8), ("Formas de pagamento", 9), ("Rotas", 7) }
@@ -140,7 +157,7 @@ public partial class FleetPage
         return avatar;
     }
 
-    private async Task OpenAdministrationAsync()
+    private async Task OpenAdministrationAsync(int section)
     {
         if (busy || session is not { } account || !Can("admin")) return;
         var lifetime = workspaceLifetime;
@@ -154,7 +171,7 @@ public partial class FleetPage
                 Allowed()
                     ? authService.SendApiAsync(request, session!.AccessToken, token)
                     : Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.Forbidden)));
-            await Navigation.PushModalAsync(new AdministrationPage(api, Allowed, () => RefreshAccessAsync()));
+            await Navigation.PushModalAsync(new AdministrationPage(api, Allowed, () => RefreshAccessAsync(), section));
         }
         finally { busy = false; }
     }
@@ -164,8 +181,24 @@ public partial class FleetPage
         Header("Usuários da demonstração"); body.Add(Text("Simulação de gestão de perfis. Não altera contas Google nem permissões no servidor.", 12, Muted));
         foreach (var user in store.Data.Users)
         {
-            var picker = new Picker { ItemsSource = AccessPolicy.Roles, SelectedItem = user.Role };
-            body.Add(Card(Stack(Text(user.Name, 16, bold: true), Badge(user.Approved ? "Ativo" : "Aguardando aprovação"), picker, Button("Salvar perfil e aprovar", async () => await Mutate("admin", d => { if (user.Id == "admin" && picker.SelectedItem?.ToString() != "Administrador") throw new ArgumentException("Mantenha o administrador da demonstração."); if (user.Id == "driver" && picker.SelectedItem?.ToString() != "Operador/Motorista") throw new ArgumentException("Mantenha o motorista usado na demonstração."); var index = d.Users.FindIndex(u => u.Id == user.Id); d.Users[index] = user with { Role = picker.SelectedItem?.ToString() ?? "Operador/Motorista", Approved = true }; }, "user-role"), true))));
+            var selectedRole = user.Role;
+            Button roleButton = null!;
+            roleButton = Button(selectedRole + "  ▾", async () =>
+            {
+                var index = await SelectionPage.ShowAsync(this, "Perfil de " + user.Name, AccessPolicy.Roles,
+                    Array.IndexOf(AccessPolicy.Roles, selectedRole));
+                if (index is not int choice) return;
+                selectedRole = AccessPolicy.Roles[choice];
+                roleButton.Text = selectedRole + "  ▾";
+            }, true);
+            body.Add(Card(Stack(Text(user.Name, 16, bold: true), Badge(user.Approved ? "Ativo" : "Aguardando aprovação"), roleButton,
+                Button("Salvar perfil e aprovar", async () => await Mutate("admin", d =>
+                {
+                    if (user.Id == "admin" && selectedRole != "Administrador") throw new ArgumentException("Mantenha o administrador da demonstração.");
+                    if (user.Id == "driver" && selectedRole != "Operador/Motorista") throw new ArgumentException("Mantenha o motorista usado na demonstração.");
+                    var index = d.Users.FindIndex(u => u.Id == user.Id);
+                    d.Users[index] = user with { Role = selectedRole, Approved = true };
+                }, "user-role"), true))));
         }
     }
     private async Task Mutate(string permission, Action<FleetData> change, string kind)
