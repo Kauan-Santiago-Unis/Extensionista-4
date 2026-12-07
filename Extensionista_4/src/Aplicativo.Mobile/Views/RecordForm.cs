@@ -20,8 +20,8 @@ internal sealed class RecordForm : ContentPage
     private readonly Dictionary<string, Entry> inputs = [];
     private readonly Dictionary<string, Picker> choices = [];
     private readonly HashSet<string> optional = [];
-    private readonly DatePicker date = new() { Date = DateTime.Today, MaximumDate = DateTime.Today, Format = "dd/MM/yyyy" };
-    private readonly DatePicker due = new() { Date = DateTime.Today, Format = "dd/MM/yyyy" };
+    private readonly DatePicker date = new() { Date = DateTime.Today, MaximumDate = DateTime.Today, Format = "d" };
+    private readonly DatePicker due = new() { Date = DateTime.Today, Format = "d" };
     private readonly Switch hasDue = new();
     private readonly Label error = Text("", 13, Red);
     private readonly Button save;
@@ -53,7 +53,7 @@ internal sealed class RecordForm : ContentPage
         this.canUseOperationalTrips = canUseOperationalTrips ?? (() => false);
         BackgroundColor = Ui.Background;
         var title = kind switch { "vehicle" => editing is null ? "Novo veículo" : "Editar veículo", "maintenance" => "Nova manutenção", "fuel" => "Novo abastecimento", "transaction" => editing is null ? "Nova movimentação" : "Editar movimentação", "route" => editing is null ? "Nova rota" : "Editar rota", "trip" => "Abrir viagem", "debt" => "Nova dívida", "category" => "Categoria", "payment" => "Forma de pagamento", "company" => "Dados da empresa", _ => "Meu perfil" };
-        fields.Add(Row(Text(title, 22, bold: true), Button("Fechar", async () => await Navigation.PopModalAsync(), true)));
+        fields.Add(BackHeading(Text(title, 22, bold: true), async () => await ConfirmExitAsync()));
         if (store.IsDemo)
             fields.Add(Text("Demonstração local. Campos opcionais estão identificados.", 12, Muted));
         switch (kind)
@@ -198,7 +198,6 @@ internal sealed class RecordForm : ContentPage
         }
         error.IsVisible = false; fields.Add(error);
         save = Button("Salvar", async () => await Save()); fields.Add(save);
-        fields.Add(Button("Cancelar", async () => await Navigation.PopModalAsync(), true));
         Content = new ScrollView { Content = fields };
     }
     private void Input(string key, string title, string placeholder, bool number = false, bool isOptional = false)
@@ -239,10 +238,41 @@ internal sealed class RecordForm : ContentPage
         SemanticProperties.SetDescription(picker, title); choices[key] = picker;
         fields.Add(Stack(Text(title, 13, bold: true), Card(control, padding: new Thickness(16, 8))));
     }
+    private bool confirmingExit;
+    protected override bool OnBackButtonPressed()
+    {
+        _ = ConfirmExitAsync();
+        return true;
+    }
+    private async Task ConfirmExitAsync()
+    {
+        if (confirmingExit || !save.IsEnabled) return;
+        confirmingExit = true;
+        try
+        {
+            if (await DisplayAlertAsync("Sair do formulário?", "Os dados não salvos serão perdidos.", "Descartar e sair", "Continuar editando"))
+                await Navigation.PopModalAsync();
+        }
+        finally { confirmingExit = false; }
+    }
     private void Vehicles(bool availableOnly = false, bool maintenanceReady = false)
     {
         vehicleOptions = store.Data.Vehicles.Where(v => (!availableOnly || v.Status == "Disponível") &&
             (!maintenanceReady || v.Status is "Disponível" or "Em manutenção")).ToList();
+        if (kind == "maintenance")
+        {
+            var catalog = vehicleOptions;
+            var search = new SearchBar { Placeholder = "Pesquisar por placa ou modelo" };
+            fields.Add(search);
+            search.TextChanged += (_, e) =>
+            {
+                var selected = choices["plate"].SelectedItem as string;
+                var term = e.NewTextValue?.Trim() ?? "";
+                vehicleOptions = catalog.Where(v => $"{v.Plate} {v.Brand} {v.Model}".Contains(term, StringComparison.OrdinalIgnoreCase)).ToList();
+                choices["plate"].ItemsSource = vehicleOptions.Select(v => v.Plate).ToArray();
+                choices["plate"].SelectedIndex = vehicleOptions.FindIndex(v => v.Plate == selected);
+            };
+        }
         Choice("plate", "Veículo", vehicleOptions.Select(x => x.Plate).ToArray());
     }
     private void Payments() => Choice("payment", "Forma de pagamento", store.Data.PaymentMethods.ToArray());
@@ -365,8 +395,10 @@ internal sealed class RecordForm : ContentPage
     private void DateField(string label) => fields.Add(Stack(Text(label, 13, bold: true), Card(date)));
     private void DueField()
     {
-        fields.Add(Row(Text("Informar vencimento (opcional)", 13), hasDue)); due.IsVisible = false;
-        hasDue.Toggled += (_, e) => due.IsVisible = e.Value; fields.Add(due);
+        fields.Add(Row(Text("Informar vencimento (opcional)", 13), hasDue));
+        var box = Card(due);
+        box.IsVisible = hasDue.IsToggled;
+        hasDue.Toggled += (_, e) => box.IsVisible = e.Value; fields.Add(box);
     }
     private void Receipt()
     {
@@ -435,7 +467,13 @@ internal sealed class RecordForm : ContentPage
         try
         {
             if (!allowed()) throw new ArgumentException("Acesso negado para este perfil.");
-            if (inputs.Keys.Any(k => !optional.Contains(k) && string.IsNullOrWhiteSpace(Value(k))) || choices.Keys.Any(k => string.IsNullOrEmpty(Selected(k)))) throw new ArgumentException("Preencha os campos obrigatórios e selecione as opções.");
+            View? missing = inputs.FirstOrDefault(p => !optional.Contains(p.Key) && string.IsNullOrWhiteSpace(p.Value.Text)).Value;
+            missing ??= choices.FirstOrDefault(p => p.Value.SelectedIndex < 0).Value;
+            if (missing is not null)
+            {
+                missing.Focus();
+                throw new ArgumentException($"Preencha o campo obrigatório: {SemanticProperties.GetDescription(missing)}.");
+            }
             if (!store.IsDemo && kind is "category" or "payment" or "debt")
             {
                 if (kind == "category")

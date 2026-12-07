@@ -196,6 +196,7 @@ public partial class FleetPage
     {
         var pending = syncPending.SingleOrDefault(x => x.Kind == kind);
         if (pending is not null)
-            card.Add(Text(prefix + (pending.LastError ?? "Aguardando sincronização"), 12, Muted));
+            card.Add(Card(Stack(Text(prefix + "Sincronização pendente", 13, Color.FromArgb("#795316"), true),
+                Text(pending.LastError ?? "Salvo neste dispositivo. Aguardando envio.", 12, Ink)), Color.FromArgb("#FFF3D8")));
     }
 }

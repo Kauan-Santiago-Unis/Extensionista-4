@@ -31,13 +31,27 @@ public partial class FleetPage
         panel.Add(Button("Sair", async () => await SignOutAsync(), true));
         panel.Padding = 28; panel.MaximumWidthRequest = 500; Root.Add(new ScrollView { Content = panel });
     }
-    private void Go(int index)
+    private readonly Stack<int> pageHistory = new();
+    private bool BackToPrevious()
+    {
+        while (pageHistory.TryPop(out var previous))
+        {
+            if (!TabAllowed(previous)) continue;
+            Go(previous, remember: false);
+            return true;
+        }
+        return false;
+    }
+    protected override bool OnBackButtonPressed() => BackToPrevious() || base.OnBackButtonPressed();
+
+    private void Go(int index, bool remember = true)
     {
         if (!TabAllowed(index))
         {
             _ = DisplayAlertAsync("Acesso negado", "Este perfil não pode acessar este módulo.", "OK");
             return;
         }
+        if (remember && index != tab) pageHistory.Push(tab);
         tab = index;
         Render();
         if (index == 0 && Can("logisticsDashboard"))
@@ -48,8 +62,7 @@ public partial class FleetPage
         Header("Perfil");
         var details = Stack(
             Text(DisplayName, 19, bold: true),
-            Text(session?.User.Group?.Name ?? role, 14, Blue),
-            Text(session?.User.EffectiveStatus ?? "Demonstração local", 13, Muted));
+            Text(session?.User.Group?.Name ?? role, 14, Blue));
 
         if (session?.User is { } user)
         {
@@ -71,6 +84,10 @@ public partial class FleetPage
             body.Add(Button("Administração", async () => await OpenAdministrationAsync()));
         if (session is null && role != "Operador/Motorista") body.Add(Button("Nome da demonstração", () => OpenForm("profile"), true));
         body.Add(VisualSettingsCard());
+        var catalogs = new[] { ("Categorias financeiras", 8), ("Formas de pagamento", 9) }
+            .Where(item => TabAllowed(item.Item2)).ToArray();
+        if (catalogs.Length > 0)
+            body.Add(Card(Stack(Text("Cadastros", 16, bold: true), ModuleMenu(catalogs))));
         var storageMessage = session is null
             ? "Os registros da demonstração ficam neste dispositivo."
             : "Os cadastros de frota e finanças sincronizam com a API.";

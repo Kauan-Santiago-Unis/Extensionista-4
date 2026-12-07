@@ -10,13 +10,17 @@ public partial class FleetPage
     private void Finance()
     {
         Header("Financeiro", Can("finance") ? () => OpenForm("transaction") : null);
-        var entries = new[] { (Name: "Categorias", Tab: 8), (Name: "Pagamentos", Tab: 9), (Name: "Dívidas", Tab: 10) }
-            .Where(x => TabAllowed(x.Tab)).ToArray();
-        body.Add(Filters(entries.Select(x => x.Name).ToArray(), "", value => Go(entries.Single(x => x.Name == value).Tab)));
+        if (TabAllowed(10)) body.Add(ModuleMenu(("Financiamentos e dívidas", 10)));
         if (!Can("finance"))
             return;
-        body.Add(Row(Button("‹ Mês anterior", () => { month = month.AddMonths(-1); Render(); }, true), Button("Próximo mês ›", () => { month = month.AddMonths(1); Render(); }, true)));
-        body.Add(Text(month.ToString("MMMM yyyy", Br), 17, Blue, true));
+        var previous = Button("‹", () => { month = month.AddMonths(-1); Render(); }, true);
+        var next = Button("›", () => { month = month.AddMonths(1); Render(); }, true);
+        SemanticProperties.SetDescription(previous, "Mês anterior");
+        SemanticProperties.SetDescription(next, "Próximo mês");
+        var caption = Text(month.ToString("MMMM yyyy", System.Globalization.CultureInfo.CurrentCulture), 17, Blue, true);
+        caption.HorizontalTextAlignment = TextAlignment.Center;
+        var months = new Grid { ColumnDefinitions = [new(GridLength.Auto), new(GridLength.Star), new(GridLength.Auto)] };
+        months.Add(previous); months.Add(caption, 1); months.Add(next, 2); body.Add(months);
         var records = store.Ledger.Where(x => x.ReferenceDate >= month && x.ReferenceDate < month.AddMonths(1)).OrderByDescending(x => x.ReferenceDate).ToList();
         var paid = records.Where(x => x.Status == "Pago/Recebido").ToList();
         body.Add(Card(Stack(Text("Saldo atual (todo o histórico pago)", 12, Muted), Text(Money(store.Balance), 28, store.Balance < 0 ? Red : Blue, true), Text($"Resultado pago do mês: {Money(paid.Sum(x => x.Amount))}", 13))));
@@ -85,11 +89,11 @@ public partial class FleetPage
     }
     private void Categories()
     {
-        Header("Categorias", () => OpenForm("category")); body.Add(Button("Voltar ao financeiro", () => Go(4), true));
+        Header("Categorias financeiras", () => OpenForm("category"));
         foreach (var c in store.Data.Categories)
         {
             var card = Stack(Row(Text(c.Title, 16, bold: true), Badge(c.Active ? "Ativo" : "Inativo")),
-                Text(c.Type, 12, Muted), Button("Editar", () => OpenForm("category", c), true),
+                Badge(c.Type), Button("Editar", () => OpenForm("category", c), true),
                 Button(c.Active ? "Desativar" : "Reativar", async () =>
                 {
                     if (store.IsDemo)
@@ -111,7 +115,6 @@ public partial class FleetPage
     private void Payments()
     {
         Header("Formas de pagamento", () => OpenForm("payment"));
-        body.Add(Button("Voltar ao financeiro", () => Go(4), true));
         if (store.IsDemo)
         {
             foreach (var name in store.Data.PaymentMethods) body.Add(Card(Text(name, 15)));
@@ -150,7 +153,7 @@ public partial class FleetPage
     }
     private void Debts()
     {
-        Header("Dívidas e parcelas", () => OpenForm("debt")); body.Add(Button("Voltar ao financeiro", () => Go(4), true));
+        Header("Financiamentos e dívidas", () => OpenForm("debt"));
         foreach (var debt in store.Data.Debts)
         {
             var installments = store.Data.Transactions.Where(x => x.DebtId == debt.Id && x.Source != FleetStore.MovementSource)
@@ -167,7 +170,7 @@ public partial class FleetPage
                 {
                     AddSyncStatus(card, FleetStore.DebtPrefix + debt.Id);
                     if (installments.FirstOrDefault(x => x.Status == "Pendente") is { } next)
-                        card.Add(Button($"Dar baixa na parcela {store.InstallmentNumber(next)}", async () => await SettleAsync(next), true));
+                        card.Add(Button($"Registrar pagamento da parcela {store.InstallmentNumber(next)}", async () => await SettleAsync(next), true));
                     foreach (var installment in installments)
                     {
                         var number = store.InstallmentNumber(installment);

@@ -12,7 +12,7 @@ public partial class FleetPage
         Header("Viagens", () => OpenForm("trip"));
         if (store.IsDemo)
             body.Add(Text("As viagens da demonstração ficam neste dispositivo.", 12, Muted));
-        if (Can("route")) body.Add(Button("Gerenciar rotas", () => Go(7), true));
+        if (Can("route")) body.Add(ModuleMenu(("Rotas", 7)));
         var canSeeAll = store.IsDemo ? role != "Operador/Motorista" : Can("manageFleet");
         var records = store.Data.Trips.Where(t => canSeeAll || t.DriverId == Actor).OrderByDescending(t => t.StartedAt).ToList();
         foreach (var t in records)
@@ -49,8 +49,6 @@ public partial class FleetPage
     private void Routes()
     {
         Header("Rotas", () => OpenForm("route"));
-        var backToTrips = TabAllowed(6);
-        body.Add(Button(backToTrips ? "Voltar às viagens" : "Voltar à frota", () => Go(backToTrips ? 6 : 1), true));
         foreach (var route in store.Data.Routes)
         {
             var card = Stack(Text(route.ToString(), 16, bold: true),
@@ -66,7 +64,7 @@ public partial class FleetPage
     }
     private void Maintenances()
     {
-        Header("Manutenções", () => OpenForm("maintenance")); body.Add(Button("Voltar à frota", () => Go(1), true));
+        Header("Manutenções", () => OpenForm("maintenance"));
         body.Add(Filters(["Todos", "Pendentes", "Concluídas"], maintenanceFilter, value => { maintenanceFilter = value; Render(); }));
         var records = store.Data.Maintenances.Where(m => maintenanceFilter == "Todos" || m.Status == (maintenanceFilter == "Pendentes" ? "Pendente" : "Concluída")).OrderByDescending(m => m.Date).ToList();
         foreach (var m in records)
@@ -108,11 +106,13 @@ public partial class FleetPage
     }
     private void Fuel()
     {
-        Header("Abastecimentos", () => OpenForm("fuel")); body.Add(Button("Voltar à frota", () => Go(1), true));
-        var liters = store.Data.Refuelings.Where(x => x.Fuel != "GNV").Sum(x => x.Liters);
-        var cubicMeters = store.Data.Refuelings.Where(x => x.Fuel == "GNV").Sum(x => x.Liters);
-        body.Add(Card(Stack(Text("Total pago", 12, Colors.White), Text(Money(store.Data.Refuelings.Sum(x => x.Cost)), 28, Colors.White, true),
-            Text($"{liters.ToString("0.###", Br)} litros • {cubicMeters.ToString("0.###", Br)} m³ GNV", 12, Colors.White)), Blue));
+        Header("Abastecimentos", () => OpenForm("fuel"));
+        var today = DateTime.Today;
+        var year = store.Data.Refuelings.Where(x => x.Date.Year == today.Year && x.Date.Date <= today).ToList();
+        var totals = new Grid { ColumnDefinitions = [new(GridLength.Star), new(GridLength.Star)], ColumnSpacing = 10 };
+        totals.Add(Card(Stack(Text("Pago no mês", 13, Muted), Text(Money(year.Where(x => x.Date.Month == today.Month).Sum(x => x.Cost)), 19, Blue, true))));
+        totals.Add(Card(Stack(Text($"Pago em {today.Year}", 13, Muted), Text(Money(year.Sum(x => x.Cost)), 19, Blue, true))), 1);
+        body.Add(totals);
         foreach (var item in store.Data.Refuelings.OrderByDescending(x => x.Date))
         {
             var unit = item.Fuel == "GNV" ? "m³" : "L";
