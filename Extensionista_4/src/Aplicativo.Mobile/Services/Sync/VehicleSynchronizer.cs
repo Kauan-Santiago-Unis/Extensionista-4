@@ -8,11 +8,12 @@ namespace Aplicativo.Mobile.Services.Sync;
 
 internal sealed class VehicleSynchronizer(OutboxProcessor outbox, VehicleApiClient api)
 {
-    public async Task RunAsync(FleetStore store, CancellationToken token)
+    public async Task RunAsync(FleetStore store, CancellationToken token, bool allowWrites = true)
     {
         if (store.IsDemo) return;
 
-        await outbox.DrainAsync(store.Scope, SendVehicleAsync, IsVehicleOperation, token);
+        if (allowWrites)
+            await outbox.DrainAsync(store.Scope, SendVehicleAsync, IsVehicleOperation, token);
         try
         {
             var catalog = new Dictionary<Guid, VeiculoDto>();

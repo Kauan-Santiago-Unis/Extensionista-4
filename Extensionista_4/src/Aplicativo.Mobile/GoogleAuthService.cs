@@ -302,10 +302,13 @@ public sealed record AppUser(
     [property: JsonPropertyName("status")] string? Status,
     [property: JsonPropertyName("group")] AppGroup? Group,
     [property: JsonPropertyName("modules")] AppModule[]? Modules,
-    [property: JsonPropertyName("accessDenied")] bool AccessDenied = false)
+    [property: JsonPropertyName("accessDenied")] bool AccessDenied = false,
+    [property: JsonPropertyName("permissions")] AppPermission[]? Permissions = null)
 {
     public string EffectiveStatus => AccessDenied ? "AcessoNegado" : Status ?? "AguardandoAprovacao";
     public IReadOnlyList<AppModule> EffectiveModules => Modules ?? [];
+    public IReadOnlyList<AppPermission> EffectivePermissions => Permissions ?? [];
 }
 public sealed record AppGroup([property: JsonPropertyName("id")] int Id, [property: JsonPropertyName("name")] string Name);
 public sealed record AppModule([property: JsonPropertyName("code")] string Code, [property: JsonPropertyName("name")] string Name);
+public sealed record AppPermission([property: JsonPropertyName("code")] string Code, [property: JsonPropertyName("name")] string Name);

@@ -19,6 +19,9 @@ internal sealed class AdministrationApiClient(Func<HttpRequestMessage, Cancellat
     public Task<ModuleAdminResponse[]> ModulesAsync(CancellationToken token) =>
         SendAsync<ModuleAdminResponse[]>(HttpMethod.Get, "modules", token);
 
+    public Task<PermissionAdminResponse[]> PermissionsAsync(CancellationToken token) =>
+        SendAsync<PermissionAdminResponse[]>(HttpMethod.Get, "permissions", token);
+
     public Task<AuthorizationUserResponse> SaveAccessAsync(Guid id, UpdateUserAccessRequest request, CancellationToken token) =>
         SendAsync<AuthorizationUserResponse>(HttpMethod.Put, $"users/{id:D}/access", token, JsonContent.Create(request));
 
@@ -34,6 +37,9 @@ internal sealed class AdministrationApiClient(Func<HttpRequestMessage, Cancellat
 
     public Task<GroupDetailsResponse> SaveGroupModulesAsync(int id, SetGroupModulesRequest request, CancellationToken token) =>
         SendAsync<GroupDetailsResponse>(HttpMethod.Put, $"groups/{id}/modules", token, JsonContent.Create(request));
+
+    public Task<GroupDetailsResponse> SaveGroupPermissionsAsync(int id, SetGroupPermissionsRequest request, CancellationToken token) =>
+        SendAsync<GroupDetailsResponse>(HttpMethod.Put, $"groups/{id}/permissions", token, JsonContent.Create(request));
 
     public Task<ModuleAdminResponse> SaveModuleAsync(int? id, SaveModuleRequest request, CancellationToken token) =>
         SendAsync<ModuleAdminResponse>(id.HasValue ? HttpMethod.Put : HttpMethod.Post,

@@ -82,9 +82,9 @@ if ([string]::IsNullOrWhiteSpace($secret)) {
 
 Depois de alterar ou criar a variável, feche e reabra o Visual Studio. Clique em **Continuar com Google**, selecione a conta e confirme o retorno ao LogTrack. O erro `client_secret is missing` indica que o Visual Studio ainda não carregou a variável ou que ela está vazia.
 
-O Scalar fica disponível em `https://localhost:44380/scalar/v1`. No emulador, o MAUI acessa a mesma API por `https://10.0.2.2:44380`; essa URL já está configurada em `GoogleAuthService`. O código aceita o certificado local do IIS Express somente em builds `Debug` do Android.
+O Scalar da API iniciada pelo IIS Express fica disponível em `https://localhost:44380/scalar/v1`. O Android, inclusive no emulador, está configurado em `GoogleAuthService` para usar `https://logtrackapi.duckdns.org`, com HTTPS válido. Assim, iniciar a API local não altera o servidor consultado pelo app Android. Para testar mudanças da API, publique-as no servidor ou configure explicitamente outro ambiente acessível ao dispositivo.
 
-Para um aparelho físico, substitua `10.0.2.2` pelo IP do computador na rede local e configure o IIS Express para aceitar conexões pela rede. Em produção, use HTTPS com um certificado válido.
+O login Google real já foi validado em um S24+ com APK assinado. Uma nova assinatura exige conferir o SHA-1 do certificado associado ao Client ID Android no Google Cloud.
 
 ## 4. Endpoints
 
@@ -112,7 +112,8 @@ Resposta:
     "picture": "https://...",
     "status": "AguardandoAprovacao",
     "group": null,
-    "modules": []
+    "modules": [],
+    "permissions": []
   }
 }
 ```
@@ -127,7 +128,7 @@ Authorization: Bearer JWT_DA_APLICACAO
 
 O endpoint consulta o usuário real no SQL Server e retorna `status`, `group` e `modules`. O usuário recém-criado fica como `AguardandoAprovacao`, exceto o e-mail configurado em `Bootstrap:AdminEmail`, que pode receber o grupo administrativo no primeiro login.
 
-Usuários `Inativo` recebem HTTP 403 e não recebem um novo JWT. Uma conta com o módulo `ADMINISTRACAO` pode aprovar usuários e atribuir grupos pelo app. Consulte [Autorização e RBAC](AUTHORIZATION.md#administração-no-aplicativo).
+Usuários `Inativo` recebem HTTP 403 e não recebem um novo JWT. Uma solicitação com `AcessoNegado` recebe uma sessão sem módulos para que o app mostre **Pedido de acesso negado**; a API continua bloqueando os módulos mesmo que exista um JWT anterior. Uma conta com o módulo `ADMINISTRACAO` pode aprovar, negar ou reabrir solicitações e atribuir grupos pelo app. Consulte [Autorização e RBAC](AUTHORIZATION.md#administração-no-aplicativo).
 
 ## 5. Checklist de evidência para a apresentação
 

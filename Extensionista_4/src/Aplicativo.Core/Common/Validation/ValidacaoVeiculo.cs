@@ -4,6 +4,15 @@ namespace Aplicativo.Core.Common.Validation;
 
 public static class ValidacaoVeiculo
 {
+    public static string FormatarPlacaParcial(string? texto)
+    {
+        var caracteres = (texto ?? string.Empty).ToUpperInvariant()
+            .Where(c => c is >= 'A' and <= 'Z' or >= '0' and <= '9')
+            .Take(7).ToArray();
+        var placa = new string(caracteres);
+        return placa.Length > 3 ? placa.Insert(3, "-") : placa;
+    }
+
     public static string? NormalizarPlaca(string placa)
     {
         var valor = placa.Trim().ToUpperInvariant().Replace(" ", "");

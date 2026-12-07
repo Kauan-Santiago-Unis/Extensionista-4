@@ -12,7 +12,7 @@ namespace Aplicativo.Api.Controllers;
 [ApiController]
 [Route("api/movimentacoes")]
 [RequireModule(AuthorizationCatalog.Financeiro)]
-public sealed class MovimentacoesController(MovimentacaoService service, ViagemService viagens) : ControllerBase
+public sealed class MovimentacoesController(MovimentacaoService service, ViagemService viagens, ComprovanteService comprovantes) : ControllerBase
 {
     [HttpGet("viagens")]
     public async Task<ActionResult<IReadOnlyList<ViagemFinanceiraDto>>> ListarViagens(
@@ -42,6 +42,26 @@ public sealed class MovimentacoesController(MovimentacaoService service, ViagemS
     {
         var movimentacao = await service.ObterAsync(id, cancellationToken);
         return movimentacao is null ? NotFound() : Ok(movimentacao);
+    }
+
+    [HttpPut("{id:guid}/comprovante")]
+    [RequestSizeLimit(ComprovanteService.MaxBytes + 1024 * 1024)]
+    public async Task<IActionResult> EnviarComprovante(Guid id, IFormFile arquivo, CancellationToken cancellationToken)
+    {
+        if (arquivo is null) return Problem(detail: "Selecione um comprovante.", statusCode: 400);
+        try
+        {
+            var key = await comprovantes.SalvarAsync(id, arquivo, cancellationToken);
+            return key is null ? NotFound() : Ok(new { receiptKey = key });
+        }
+        catch (ArgumentException ex) { return Problem(detail: ex.Message, statusCode: 400); }
+    }
+
+    [HttpGet("{id:guid}/comprovante")]
+    public async Task<IActionResult> BaixarComprovante(Guid id, CancellationToken cancellationToken)
+    {
+        var document = await comprovantes.AbrirAsync(id, cancellationToken);
+        return document is null ? NotFound() : File(document.Value.Content, document.Value.ContentType);
     }
 
     [HttpPost]

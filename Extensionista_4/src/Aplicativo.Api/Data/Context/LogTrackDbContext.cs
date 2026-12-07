@@ -10,6 +10,8 @@ public sealed class LogTrackDbContext(DbContextOptions<LogTrackDbContext> option
     public DbSet<GrupoUsuario> GruposUsuario => Set<GrupoUsuario>();
     public DbSet<Modulo> Modulos => Set<Modulo>();
     public DbSet<GrupoUsuarioModulo> GruposUsuarioModulos => Set<GrupoUsuarioModulo>();
+    public DbSet<Permissao> Permissoes => Set<Permissao>();
+    public DbSet<GrupoUsuarioPermissao> GruposUsuarioPermissoes => Set<GrupoUsuarioPermissao>();
     public DbSet<Categoria> Categorias => Set<Categoria>();
     public DbSet<FormaPagamento> FormasPagamento => Set<FormaPagamento>();
     public DbSet<Movimentacao> Movimentacoes => Set<Movimentacao>();

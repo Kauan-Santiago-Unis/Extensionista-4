@@ -73,7 +73,8 @@ public sealed record UserResponse(
     string Status,
     GroupResponse? Group,
     IReadOnlyList<ModuleResponse> Modules,
-    bool AccessDenied)
+    bool AccessDenied,
+    IReadOnlyList<PermissionResponse> Permissions)
 {
     public static UserResponse From(Usuario user)
     {
@@ -89,6 +90,12 @@ public sealed record UserResponse(
             ? null
             : new GroupResponse(user.GrupoUsuario.Id, user.GrupoUsuario.Nome);
 
+        var permissions = !user.AcessoNegado && user.Status == StatusUsuario.Ativo &&
+            user.GrupoUsuario is { Ativo: true } permissionGroup
+            ? permissionGroup.GrupoUsuarioPermissoes.Where(x => x.Permissao.Ativa)
+                .Select(x => new PermissionResponse(x.Permissao.Codigo, x.Permissao.Nome))
+                .OrderBy(x => x.Code).ToArray() : [];
+
         return new UserResponse(
             user.Id.ToString(),
             user.Email,
@@ -97,8 +104,10 @@ public sealed record UserResponse(
             user.Status.ToString(),
             group,
             modules,
-            user.AcessoNegado);
+            user.AcessoNegado,
+            permissions);
     }
 }
 
 public sealed record ModuleResponse(string Code, string Name);
+public sealed record PermissionResponse(string Code, string Name);

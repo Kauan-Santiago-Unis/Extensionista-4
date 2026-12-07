@@ -18,6 +18,7 @@ internal sealed class AdministrationPage : ContentPage
     private AuthorizationUserResponse[] users = [];
     private GroupDetailsResponse[] groups = [];
     private ModuleAdminResponse[] modules = [];
+    private PermissionAdminResponse[] permissions = [];
     private Pane pane;
     private string searchText = string.Empty;
     private string statusFilter = "Todos";
@@ -78,7 +79,8 @@ internal sealed class AdministrationPage : ContentPage
         var usersTask = api.UsersAsync(token);
         var groupsTask = api.GroupsAsync(token);
         var modulesTask = api.ModulesAsync(token);
-        await Task.WhenAll(usersTask, groupsTask, modulesTask);
+        var permissionsTask = api.PermissionsAsync(token);
+        await Task.WhenAll(usersTask, groupsTask, modulesTask, permissionsTask);
         if (!allowed())
         {
             HideRestrictedData();
@@ -87,6 +89,7 @@ internal sealed class AdministrationPage : ContentPage
         users = await usersTask;
         groups = await groupsTask;
         modules = await modulesTask;
+        permissions = await permissionsTask;
         ShowLists();
     }
 
@@ -96,6 +99,7 @@ internal sealed class AdministrationPage : ContentPage
         users = [];
         groups = [];
         modules = [];
+        permissions = [];
         Shell();
         body.Add(Text("Acesso ao módulo Administração negado.", 14, Muted));
     }
@@ -162,9 +166,10 @@ internal sealed class AdministrationPage : ContentPage
                     (query.Length == 0 || Contains(x.Name, query) || Contains(x.Description, query))).ToArray();
                 foreach (var group in filteredGroups)
                     results.Add(Card(Stack(Row(Text(group.Name, 16, bold: true), Badge(group.Active ? "Ativo" : "Inativo")),
-                        Text($"{group.Modules.Count} módulo(s) vinculado(s)", 13, Muted),
+                        Text($"{group.Modules.Count} módulo(s) • {group.Permissions?.Count ?? 0} permissão(ões)", 13, Muted),
                         Button("Editar grupo", () => EditGroup(group), true),
-                        Button("Módulos do grupo", () => EditGroupModules(group), true))));
+                        Button("Módulos do grupo", () => EditGroupModules(group), true),
+                        Button("Permissões do grupo", () => EditGroupPermissions(group), true))));
                 if (filteredGroups.Length == 0) results.Add(Empty(groups.Length == 0
                     ? "Nenhum grupo cadastrado." : "Nenhum grupo corresponde aos filtros."));
                 break;
@@ -283,6 +288,24 @@ internal sealed class AdministrationPage : ContentPage
         {
             var ids = choices.Where(x => x.Check.IsChecked).Select(x => x.Id).ToArray();
             await api.SaveGroupModulesAsync(group.Id, new(ids), token);
+        });
+    }
+
+    private void EditGroupPermissions(GroupDetailsResponse group)
+    {
+        Editor($"Permissões de {group.Name}");
+        var selected = (group.Permissions ?? []).Select(x => x.Id).ToHashSet();
+        var choices = permissions.Select(permission =>
+        {
+            var checkbox = new CheckBox { IsChecked = selected.Contains(permission.Id) };
+            SemanticProperties.SetDescription(checkbox, permission.Name);
+            body.Add(Row(Text(permission.Name + (permission.Active ? "" : " (inativa)"), 14), checkbox));
+            return (permission.Id, Check: checkbox);
+        }).ToArray();
+        Save(async token =>
+        {
+            await api.SaveGroupPermissionsAsync(group.Id,
+                new(choices.Where(x => x.Check.IsChecked).Select(x => x.Id).ToArray()), token);
         });
     }
 

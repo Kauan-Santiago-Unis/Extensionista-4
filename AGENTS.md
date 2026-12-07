@@ -195,6 +195,12 @@ Aplicativo.Mobile
         └── PendingSyncOperation.cs
 ```
 
+## 8.2 Comprovantes
+
+Comprovantes financeiros são armazenados offline no diretório da conta do Mobile e enviados pela outbox à API. Somente a API acessa o container privado do Azure Blob Storage por identidade gerenciada. O Mobile não recebe chaves de acesso, SAS nem acesso direto ao container.
+
+No container, os blobs usam os prefixos `pdf/{movimentacaoId}/` e `imagens/{movimentacaoId}/`, definidos pelo conteúdo validado pela API. O SQL Server armazena a chave em `Movimentacao.ChaveComprovante`. A leitura passa por endpoint autenticado com autorização do módulo Financeiro.
+
 ## 9. RBAC
 
 O Google define somente a identidade externa. A autorização persistida do LogTrack utiliza:
@@ -210,6 +216,8 @@ O Google define somente a identidade externa. A autorização persistida do LogT
 Os nomes iniciais de grupos, como `Administrador`, `Gestor de Frota`, `Financeiro` e `Operador/Motorista`, são dados de configuração, não valores de enum nem uma lista fechada. Não criar autorização baseada exclusivamente no nome do grupo; utilizar o código do módulo.
 
 Toda autorização deve ser validada no backend. Ocultar funcionalidades no Mobile não substitui a autorização na API.
+
+Permissões de ação são separadas dos módulos de navegação: `Permissao` usa `Codigo` único e `GrupoUsuarioPermissao` vincula grupos às capacidades. Endpoints que distinguem leitura e escrita exigem a permissão correspondente no backend. Para veículos, `VEICULOS_LER` permite GET e `VEICULOS_GERENCIAR` permite POST/PUT; o perfil inicial Operador/Motorista recebe apenas leitura. Alterações nas permissões devem preservar os vínculos de grupos existentes em migrations.
 
 ## 10. Regra de compartilhamento
 

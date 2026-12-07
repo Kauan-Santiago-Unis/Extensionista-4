@@ -14,9 +14,10 @@ public static class AccessPolicy
     };
 }
 
-internal sealed class AccountAccess(string status, IEnumerable<string> modules)
+internal sealed class AccountAccess(string status, IEnumerable<string> modules, IEnumerable<string>? permissions = null)
 {
     private readonly HashSet<string> grants = new(modules, StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> capabilities = new(permissions ?? [], StringComparer.OrdinalIgnoreCase);
 
     public bool Can(string action) => status == "Ativo" && action switch
     {
@@ -25,7 +26,9 @@ internal sealed class AccountAccess(string status, IEnumerable<string> modules)
         "finance" => grants.Contains("FINANCEIRO"),
         "category" => grants.Contains("CATEGORIAS_FINANCEIRAS"),
         "payment" => grants.Contains("FORMAS_PAGAMENTO"),
-        "fleet" or "manageFleet" or "logistics" => grants.Contains("FROTA"),
+        "fleet" => capabilities.Contains("VEICULOS_LER"),
+        "manageFleet" => capabilities.Contains("VEICULOS_GERENCIAR"),
+        "logistics" => grants.Contains("FROTA"),
         "maintenance" => grants.Contains("MANUTENCAO"),
         "route" => grants.Contains("ROTAS"),
         "trips" => grants.Contains("VIAGENS"),
@@ -50,5 +53,5 @@ internal sealed class AccountAccess(string status, IEnumerable<string> modules)
         _ => false
     };
 
-    public int StartTab => CanOpenTab(0) ? 0 : CanOpenTab(1) ? 1 : CanOpenTab(2) ? 2 : CanOpenTab(6) ? 6 : CanOpenTab(4) ? 4 : 5;
+    public int StartTab => CanOpenTab(0) ? 0 : CanOpenTab(6) ? 6 : CanOpenTab(1) ? 1 : CanOpenTab(2) ? 2 : CanOpenTab(4) ? 4 : 5;
 }

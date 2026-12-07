@@ -17,4 +17,5 @@ public sealed record MovimentacaoDto(
     Guid? ViagemId,
     Guid? DividaId,
     int? NumeroParcela,
-    Guid? ManutencaoId = null);
+    Guid? ManutencaoId = null,
+    string? ReceiptKey = null);

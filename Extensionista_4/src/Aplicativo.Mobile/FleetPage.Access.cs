@@ -16,7 +16,8 @@ public partial class FleetPage
     private string Actor => session?.User.Id ?? (role == "Operador/Motorista" ? "driver" : "admin");
     private AccountAccess? accountAccess;
     private static AccountAccess GetAccountAccess(AppSession account) =>
-        new(account.User.EffectiveStatus, account.User.EffectiveModules.Select(x => x.Code));
+        new(account.User.EffectiveStatus, account.User.EffectiveModules.Select(x => x.Code),
+            account.User.EffectivePermissions.Select(x => x.Code));
     private bool Can(string action) => accountAccess?.Can(action) ??
         AccessPolicy.Can(role, action is "category" or "payment" ? "finance" : action is "maintenance" or "route" ? "manageFleet" : action);
     private bool TabAllowed(int index) => accountAccess?.CanOpenTab(index) ??
@@ -210,21 +211,21 @@ public partial class FleetPage
     }
     private async void OpenForm(string kind, object? editing = null)
     {
+        if (activeStore is not { } currentStore) return;
         if (!FormAllowed(kind)) { await DisplayAlertAsync("Acesso negado", "Este perfil não pode executar esta ação.", "OK"); return; }
-        if (kind == "debt" && !store.Data.Categories.Any(x => x.Active && x.Type == "Saída"))
+        if (kind == "debt" && !currentStore.Data.Categories.Any(x => x.Active && x.Type == "Saída"))
         {
             await DisplayAlertAsync("Categoria da dívida", "Cadastre ou sincronize uma categoria de saída ativa antes de criar a dívida.", "OK");
             return;
         }
-        if ((kind is "maintenance" or "fuel" || kind == "trip" && store.IsDemo) && store.Data.Vehicles.Count == 0) { await DisplayAlertAsync("Cadastre um veículo", "Adicione um veículo antes de continuar.", "OK"); return; }
-        if (kind == "maintenance" && !store.IsDemo && !store.Data.Vehicles.Any(v => v.Status is "Disponível" or "Em manutenção"))
+        if ((kind is "maintenance" or "fuel" || kind == "trip" && currentStore.IsDemo) && currentStore.Data.Vehicles.Count == 0) { await DisplayAlertAsync("Cadastre um veículo", "Adicione um veículo antes de continuar.", "OK"); return; }
+        if (kind == "maintenance" && !currentStore.IsDemo && !currentStore.Data.Vehicles.Any(v => v.Status is "Disponível" or "Em manutenção"))
         {
             await DisplayAlertAsync("Veículo indisponível", "Selecione um veículo disponível ou em manutenção.", "OK");
             return;
         }
-        if (kind == "trip" && store.IsDemo && (!store.Data.Vehicles.Any(v => v.Status == "Disponível") || store.Data.Routes.Count == 0))
+        if (kind == "trip" && currentStore.IsDemo && (!currentStore.Data.Vehicles.Any(v => v.Status == "Disponível") || currentStore.Data.Routes.Count == 0))
         { await DisplayAlertAsync("Viagem indisponível", "É necessário ter uma rota e um veículo disponível.", "OK"); return; }
-        var currentStore = store;
         OpcoesViagemDto? tripOptions = null;
         var managesFleet = Can("manageFleet");
         if (kind == "trip" && !currentStore.IsDemo)
@@ -239,6 +240,7 @@ public partial class FleetPage
                 return;
             }
         }
+        if (!ReferenceEquals(activeStore, currentStore) || !FormAllowed(kind)) return;
         await Navigation.PushModalAsync(new RecordForm(
             kind, currentStore, () =>
             {

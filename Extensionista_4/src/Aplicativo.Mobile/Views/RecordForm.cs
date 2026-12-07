@@ -63,7 +63,22 @@ internal sealed class RecordForm : ContentPage
             case "vehicle":
                 Input("plate", "Placa", "ABC-1D23"); Input("brand", "Marca", "Fiat"); Input("model", "Modelo", "Strada");
                 Input("year", "Ano de fabricação", "2024", true); Input("capacity", "Capacidade de carga (toneladas)", "0,7", true); Input("mileage", "Hodômetro", "0", true);
-                inputs["plate"].MaxLength = 20;
+                inputs["plate"].MaxLength = 8;
+                inputs["plate"].TextChanged += (_, e) =>
+                {
+                    var entry = inputs["plate"];
+                    var original = e.NewTextValue ?? string.Empty;
+                    var formatted = ValidacaoVeiculo.FormatarPlacaParcial(original);
+                    if (original == formatted) return;
+                    // O teclado Android ainda processa o texto neste evento. Adiar a troca evita
+                    // invalidar os índices usados pelo EmojiTextWatcher do sistema.
+                    entry.Dispatcher.Dispatch(() =>
+                    {
+                        if (entry.Text != original) return;
+                        entry.Text = formatted;
+                        entry.CursorPosition = formatted.Length;
+                    });
+                };
                 var active = editing is Vehicle item && item.Status is "Em viagem" or "Em manutenção";
                 Choice("status", "Situação", active ? [((Vehicle)editing!).Status] : ["Disponível", "Inativo"]);
                 if (editing is Vehicle vehicle)
@@ -275,7 +290,7 @@ internal sealed class RecordForm : ContentPage
         paymentOptions = store.PaymentCatalog.Where(p => p.Ativo || p.Id == currentId).ToList();
         if (currentId is Guid id && paymentOptions.All(x => x.Id != id))
             paymentOptions.Add(new(id, currentName ?? "Forma vinculada", false));
-        Choice("payment", "Forma de pagamento (opcional)", ["Sem forma de pagamento", .. paymentOptions.Select(x => x.Nome)]);
+        Choice("payment", "Forma de pagamento", ["Selecione uma forma de pagamento", .. paymentOptions.Select(x => x.Nome)]);
         choices["payment"].SelectedIndex = paymentOptions.FindIndex(x => x.Id == currentId) + 1;
     }
     private void Trips(Guid? currentId = null)
@@ -414,7 +429,7 @@ internal sealed class RecordForm : ContentPage
     private void Receipt()
     {
         if (IntegratedMovement)
-            fields.Add(Text("O comprovante fica neste dispositivo.", 12, Muted));
+            fields.Add(Text("O comprovante é salvo no aparelho e enviado quando houver conexão.", 12, Muted));
         var status = Text(editing is Transaction { ReceiptPath: not null } ? "Comprovante já anexado" : "Sem comprovante (opcional)", 12, Muted);
         async Task Pick(bool camera)
         {
@@ -426,10 +441,19 @@ internal sealed class RecordForm : ContentPage
                     if (!MediaPicker.Default.IsCaptureSupported) throw new ArgumentException("A câmera não está disponível neste dispositivo.");
                     file = await MediaPicker.Default.CapturePhotoAsync();
                 }
-                else file = await FilePicker.Default.PickAsync(new PickOptions { FileTypes = FilePickerFileType.Images, PickerTitle = "Selecionar comprovante" });
+                else file = await FilePicker.Default.PickAsync(new PickOptions
+                {
+                    FileTypes = new FilePickerFileType(new Dictionary<DevicePlatform, IEnumerable<string>>
+                    {
+                        [DevicePlatform.Android] = ["application/pdf", "image/jpeg", "image/png"],
+                        [DevicePlatform.iOS] = ["com.adobe.pdf", "public.jpeg", "public.png"],
+                        [DevicePlatform.WinUI] = [".pdf", ".jpg", ".jpeg", ".png"]
+                    }),
+                    PickerTitle = "Selecionar comprovante"
+                });
                 if (file is null) return;
                 var ext = Path.GetExtension(file.FileName).ToLowerInvariant();
-                if (ext is not (".jpg" or ".jpeg" or ".png")) throw new ArgumentException("Use uma imagem JPG ou PNG.");
+                if (ext is not (".pdf" or ".jpg" or ".jpeg" or ".png")) throw new ArgumentException("Use um PDF ou imagem JPG/PNG.");
                 using var stream = await file.OpenReadAsync(); using var memory = new MemoryStream();
                 var buffer = new byte[8192]; int count;
                 while ((count = await stream.ReadAsync(buffer)) > 0) { if (memory.Length + count > 10 * 1024 * 1024) throw new ArgumentException("O comprovante deve ter até 10 MB."); await memory.WriteAsync(buffer.AsMemory(0, count)); }

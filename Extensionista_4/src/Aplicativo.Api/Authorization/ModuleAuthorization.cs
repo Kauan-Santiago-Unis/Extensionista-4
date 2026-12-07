@@ -11,6 +11,7 @@ namespace Aplicativo.Api.Authorization;
 public static class ModuleAuthorization
 {
     public const string PolicyPrefix = "Modulo:";
+    public const string PermissionPrefix = "Permissao:";
 
     internal static Guid? ObterUsuarioId(ClaimsPrincipal user)
     {
@@ -41,11 +42,28 @@ public sealed class ModuleRequirement(string moduleCode) : IAuthorizationRequire
     public string ModuleCode { get; } = moduleCode.Trim().ToUpperInvariant();
 }
 
+[AttributeUsage(AttributeTargets.Class | AttributeTargets.Method, Inherited = true)]
+public sealed class RequirePermissionAttribute : AuthorizeAttribute
+{
+    public RequirePermissionAttribute(string code) => Policy = ModuleAuthorization.PermissionPrefix + code.Trim().ToUpperInvariant();
+}
+
+public sealed class PermissionRequirement(string code) : IAuthorizationRequirement
+{
+    public string Code { get; } = code.Trim().ToUpperInvariant();
+}
+
 public sealed class ModuleAuthorizationPolicyProvider(IOptions<AuthorizationOptions> options)
     : DefaultAuthorizationPolicyProvider(options)
 {
     public override Task<AuthorizationPolicy?> GetPolicyAsync(string policyName)
     {
+        if (policyName.StartsWith(ModuleAuthorization.PermissionPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            var code = policyName[ModuleAuthorization.PermissionPrefix.Length..];
+            return Task.FromResult<AuthorizationPolicy?>(new AuthorizationPolicyBuilder(JwtBearerDefaults.AuthenticationScheme)
+                .RequireAuthenticatedUser().AddRequirements(new PermissionRequirement(code)).Build());
+        }
         if (!policyName.StartsWith(ModuleAuthorization.PolicyPrefix, StringComparison.OrdinalIgnoreCase))
             return base.GetPolicyAsync(policyName);
 
@@ -55,6 +73,20 @@ public sealed class ModuleAuthorizationPolicyProvider(IOptions<AuthorizationOpti
             .AddRequirements(new ModuleRequirement(moduleCode))
             .Build();
         return Task.FromResult<AuthorizationPolicy?>(policy);
+    }
+}
+
+public sealed class PermissionAuthorizationHandler(LogTrackDbContext db)
+    : AuthorizationHandler<PermissionRequirement>
+{
+    protected override async Task HandleRequirementAsync(AuthorizationHandlerContext context, PermissionRequirement requirement)
+    {
+        var userId = ModuleAuthorization.ObterUsuarioId(context.User);
+        if (context.User.Identity?.IsAuthenticated != true || !userId.HasValue) return;
+        if (await db.Usuarios.AnyAsync(x => x.Id == userId && !x.AcessoNegado &&
+            x.Status == StatusUsuario.Ativo && x.GrupoUsuario != null && x.GrupoUsuario.Ativo &&
+            x.GrupoUsuario.GrupoUsuarioPermissoes.Any(p => p.Permissao.Ativa && p.Permissao.Codigo == requirement.Code)))
+            context.Succeed(requirement);
     }
 }
 

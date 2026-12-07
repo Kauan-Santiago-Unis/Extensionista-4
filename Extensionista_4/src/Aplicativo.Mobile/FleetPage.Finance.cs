@@ -54,13 +54,43 @@ public partial class FleetPage
             {
                 AddSyncStatus(content, FleetStore.MovementPrefix + x.Id);
                 AddSyncStatus(content, FleetStore.SettlementKey(x.Id, x.DebtId, store.InstallmentNumber(x)));
+                AddSyncStatus(content, FleetStore.ReceiptPrefix + x.Id, "Comprovante: ");
             }
             else if (!store.IsDemo && x.Source == "Manual")
                 content.Add(Text("Somente neste dispositivo", 12, Muted));
-            if (x.ReceiptPath is not null) content.Add(Button("Ver comprovante", async () => { try { await Launcher.Default.OpenAsync(new OpenFileRequest("Comprovante", new ReadOnlyFile(x.ReceiptPath))); } catch (Exception) { await DisplayAlertAsync("Comprovante", "Não foi possível abrir a imagem local.", "OK"); } }, true));
+            if (x.ReceiptPath is not null || x.ReceiptKey is not null)
+                content.Add(Button("Ver comprovante", async () => await OpenReceiptAsync(x), true));
             body.Add(Card(content));
         }
         if (records.Count == 0) body.Add(Empty("Sem movimentações neste mês."));
+    }
+
+    private async Task OpenReceiptAsync(Transaction item)
+    {
+        try
+        {
+            var path = item.ReceiptPath;
+            if (path is null || !File.Exists(path))
+            {
+                if (item.ReceiptKey is null || session is null)
+                    throw new IOException("Arquivo local indisponível. Aguarde a sincronização.");
+                var account = session;
+                var api = new Aplicativo.Mobile.Services.Api.MovementApiClient(
+                    (request, token) => authService.SendApiAsync(request, account.AccessToken, token));
+                var (bytes, extension) = await api.DownloadReceiptAsync(item.Id, CancellationToken.None);
+                if (bytes is null || extension is null)
+                    throw new IOException("Não foi possível baixar o comprovante. Confira a conexão.");
+                Directory.CreateDirectory(store.ReceiptDirectory);
+                path = Path.Combine(store.ReceiptDirectory, item.Id.ToString("D") + extension);
+                await File.WriteAllBytesAsync(path, bytes);
+                await store.CacheReceiptAsync(item.Id, path);
+            }
+            await Launcher.Default.OpenAsync(new OpenFileRequest("Comprovante", new ReadOnlyFile(path)));
+        }
+        catch (Exception ex) when (ex is IOException or HttpRequestException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            await DisplayAlertAsync("Comprovante", ex.Message, "OK");
+        }
     }
 
     private async Task SettleAsync(Transaction item)

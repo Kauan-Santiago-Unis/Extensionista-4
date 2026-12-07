@@ -493,6 +493,21 @@ namespace Aplicativo.Api.Migrations
                     b.ToTable("GrupoUsuarioModulo", (string)null);
                 });
 
+            modelBuilder.Entity("Aplicativo.Core.Models.GrupoUsuarioPermissao", b =>
+                {
+                    b.Property<int>("GrupoUsuarioId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("PermissaoId")
+                        .HasColumnType("int");
+
+                    b.HasKey("GrupoUsuarioId", "PermissaoId");
+
+                    b.HasIndex("PermissaoId");
+
+                    b.ToTable("GrupoUsuarioPermissao", (string)null);
+                });
+
             modelBuilder.Entity("Aplicativo.Core.Models.Modulo", b =>
                 {
                     b.Property<int>("Id")
@@ -530,6 +545,35 @@ namespace Aplicativo.Api.Migrations
                         .IsUnique();
 
                     b.ToTable("Modulo", (string)null);
+                });
+
+            modelBuilder.Entity("Aplicativo.Core.Models.Permissao", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<bool>("Ativa")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("Codigo")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("Nome")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Codigo")
+                        .IsUnique();
+
+                    b.ToTable("Permissao", (string)null);
                 });
 
             modelBuilder.Entity("Aplicativo.Core.Models.Usuario", b =>
@@ -728,6 +772,25 @@ namespace Aplicativo.Api.Migrations
                     b.Navigation("Modulo");
                 });
 
+            modelBuilder.Entity("Aplicativo.Core.Models.GrupoUsuarioPermissao", b =>
+                {
+                    b.HasOne("Aplicativo.Core.Models.GrupoUsuario", "GrupoUsuario")
+                        .WithMany("GrupoUsuarioPermissoes")
+                        .HasForeignKey("GrupoUsuarioId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Aplicativo.Core.Models.Permissao", "Permissao")
+                        .WithMany("Grupos")
+                        .HasForeignKey("PermissaoId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("GrupoUsuario");
+
+                    b.Navigation("Permissao");
+                });
+
             modelBuilder.Entity("Aplicativo.Core.Models.Usuario", b =>
                 {
                     b.HasOne("Aplicativo.Core.Models.GrupoUsuario", "GrupoUsuario")
@@ -742,12 +805,19 @@ namespace Aplicativo.Api.Migrations
                 {
                     b.Navigation("GrupoUsuarioModulos");
 
+                    b.Navigation("GrupoUsuarioPermissoes");
+
                     b.Navigation("Usuarios");
                 });
 
             modelBuilder.Entity("Aplicativo.Core.Models.Modulo", b =>
                 {
                     b.Navigation("GrupoUsuarioModulos");
+                });
+
+            modelBuilder.Entity("Aplicativo.Core.Models.Permissao", b =>
+                {
+                    b.Navigation("Grupos");
                 });
 #pragma warning restore 612, 618
         }

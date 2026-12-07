@@ -90,7 +90,8 @@ public partial class FleetPage : ContentPage
                 accountAccess = GetAccountAccess(confirmed);
                 role = confirmed.User.Group?.Name ?? string.Empty;
                 if (confirmed.User.Group != previous.User.Group ||
-                    !confirmed.User.EffectiveModules.SequenceEqual(previous.User.EffectiveModules))
+                    !confirmed.User.EffectiveModules.SequenceEqual(previous.User.EffectiveModules) ||
+                    !confirmed.User.EffectivePermissions.SequenceEqual(previous.User.EffectivePermissions))
                 {
                     Render();
                     _ = SynchronizeWorkspaceAsync();
@@ -101,7 +102,7 @@ public partial class FleetPage : ContentPage
                     await DisplayAlertAsync("Pedido de acesso negado", "Sua solicitação continua negada. Entre em contato com a administração se precisar de ajuda.", "OK");
             }
         }
-        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException
+        catch (Exception ex) when (ex is HttpRequestException or System.Net.WebException or System.Net.Sockets.SocketException or OperationCanceledException or System.Text.Json.JsonException
             or IOException or SQLite.SQLiteException or InvalidOperationException or UnauthorizedAccessException)
         {
             System.Diagnostics.Debug.WriteLine("Validação da sessão indisponível: " + ex.GetType().Name);
@@ -412,7 +413,9 @@ public partial class FleetPage : ContentPage
             }
             vehicleList.Add(Card(card));
         }
-        if (vehicleList.Count == 0) vehicleList.Add(Empty("Tente outra busca ou cadastre um veículo pelo botão +."));
+        if (vehicleList.Count == 0) vehicleList.Add(Empty(Can("manageFleet")
+            ? "Tente outra busca ou cadastre um veículo pelo botão +."
+            : "Nenhum veículo corresponde aos filtros."));
     }
 
 

@@ -11,10 +11,10 @@ namespace Aplicativo.Api.Controllers;
 
 [ApiController]
 [Route("api/veiculos")]
-[RequireModule(AuthorizationCatalog.Frota)]
 public sealed class VeiculosController(VeiculoService service) : ControllerBase
 {
     [HttpGet]
+    [RequirePermission(AuthorizationCatalog.VeiculosLer)]
     public async Task<ActionResult<IReadOnlyList<VeiculoDto>>> Listar(
         CancellationToken cancellationToken,
         [FromQuery, StringLength(120)] string? busca = null,
@@ -26,6 +26,7 @@ public sealed class VeiculosController(VeiculoService service) : ControllerBase
     }
 
     [HttpGet("{id:guid}")]
+    [RequirePermission(AuthorizationCatalog.VeiculosLer)]
     public async Task<ActionResult<VeiculoDto>> Obter(Guid id, CancellationToken cancellationToken)
     {
         var veiculo = await service.ObterAsync(id, cancellationToken);
@@ -33,6 +34,7 @@ public sealed class VeiculosController(VeiculoService service) : ControllerBase
     }
 
     [HttpPost]
+    [RequirePermission(AuthorizationCatalog.VeiculosGerenciar)]
     public async Task<ActionResult<VeiculoDto>> Criar(SalvarVeiculoCommand comando, CancellationToken cancellationToken)
     {
         try
@@ -51,6 +53,7 @@ public sealed class VeiculosController(VeiculoService service) : ControllerBase
     }
 
     [HttpPut("{id:guid}")]
+    [RequirePermission(AuthorizationCatalog.VeiculosGerenciar)]
     public async Task<ActionResult<VeiculoDto>> Atualizar(
         Guid id, SalvarVeiculoCommand comando, CancellationToken cancellationToken)
     {

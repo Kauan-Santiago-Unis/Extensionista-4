@@ -10,6 +10,8 @@ Usuario
 GrupoUsuario
   ↓ GrupoUsuarioModulo
 Modulo (Codigo)
+  ↓ GrupoUsuarioPermissao
+Permissao (Codigo)
 ```
 
 ## Modelo
@@ -19,6 +21,8 @@ erDiagram
     GRUPO_USUARIO |o--o{ USUARIO : possui
     GRUPO_USUARIO ||--o{ GRUPO_USUARIO_MODULO : possui
     MODULO ||--o{ GRUPO_USUARIO_MODULO : compoe
+    GRUPO_USUARIO ||--o{ GRUPO_USUARIO_PERMISSAO : concede
+    PERMISSAO ||--o{ GRUPO_USUARIO_PERMISSAO : define
 
     GRUPO_USUARIO {
         int Id PK
@@ -44,6 +48,18 @@ erDiagram
         int ModuloId PK,FK
     }
 
+    PERMISSAO {
+        int Id PK
+        string Codigo UK
+        string Nome
+        bool Ativa
+    }
+
+    GRUPO_USUARIO_PERMISSAO {
+        int GrupoUsuarioId PK,FK
+        int PermissaoId PK,FK
+    }
+
     USUARIO {
         uniqueidentifier Id PK
         string GoogleSubject UK
@@ -60,6 +76,8 @@ erDiagram
 ```
 
 Um `Usuario` pode pertencer a no máximo um grupo. `GrupoUsuarioId` é opcional para permitir aprovação posterior. Os grupos e módulos não são enums.
+
+`Permissao` e `GrupoUsuarioPermissao` modelam capacidades por ação, sem depender do nome do grupo. A migration `AddVehiclePermissions` cria `VEICULOS_LER` e `VEICULOS_GERENCIAR`, preserva ambas para grupos que já tinham `FROTA` e concede somente leitura ao grupo inicial `Operador/Motorista`. O módulo `FROTA` continua sendo um agrupamento da navegação; as operações de veículos consultam as permissões no banco.
 
 ## Status do usuário
 
@@ -105,15 +123,19 @@ O `ModuleAuthorizationHandler` consulta o banco a cada autorização e exige:
 
 As permissões não são gravadas como fonte definitiva no JWT. O JWT contém identidade e informações básicas para a sessão, mas mudanças de grupo ou módulo passam a valer nas próximas autorizações sem depender da expiração do token.
 
+Para veículos, `GET /api/veiculos` e `GET /api/veiculos/{id}` exigem `VEICULOS_LER`; `POST` e `PUT` exigem `VEICULOS_GERENCIAR`. O Motorista pode consultar veículos, mas a API retorna `403` para cadastro ou edição. `GET /api/auth/me` devolve os códigos de permissões ativas junto dos módulos, para o Mobile atualizar a navegação e os controles.
+
+O envio (`PUT /api/movimentacoes/{id}/comprovante`) e a leitura (`GET /api/movimentacoes/{id}/comprovante`) exigem o módulo `FINANCEIRO`, como os demais endpoints de movimentações. A identidade gerenciada da VM autoriza a API no Azure Blob; ela não substitui a autorização do usuário no LogTrack. Consulte [Comprovantes no Azure](COMPROVANTES.md).
+
 ## Administração no aplicativo
 
 Com uma conta ativa e acesso ao módulo `ADMINISTRACAO`, abra **Perfil → Administração**.
 
 - Em **Usuários → Editar acesso**, escolha o usuário, defina o status como **Ativo**, selecione um grupo e salve. A mesma tela permite alterar o grupo ou inativar a conta.
-- Em **Grupos**, cadastre ou edite o grupo. Use **Módulos do grupo** para atribuir permissões e salve.
+- Em **Grupos**, cadastre ou edite o grupo. Use **Módulos do grupo** para navegação e **Permissões do grupo** para autorizar ações como consulta ou gerenciamento de veículos.
 - Em **Módulos**, cadastre ou edite os módulos do catálogo, incluindo seu estado ativo ou inativo.
 
-O aplicativo consulta `GET /api/auth/me` para atualizar o status, o grupo e os módulos disponíveis. Uma conta ativa com `VIAGENS` e sem acesso inicial ao dashboard ou à frota abre diretamente em **Viagens**, independentemente do nome do grupo. A API valida o acesso em cada endpoint protegido.
+O aplicativo consulta `GET /api/auth/me` para atualizar o status, o grupo, os módulos e as permissões disponíveis. Uma conta ativa com `VIAGENS` e `VEICULOS_LER`, mas sem acesso ao dashboard, abre diretamente em **Viagens** e também pode consultar **Frota**, independentemente do nome do grupo. A API valida o acesso em cada endpoint protegido.
 
 ## Endpoints administrativos
 
@@ -122,6 +144,8 @@ Os endpoints abaixo exigem o módulo `ADMINISTRACAO`:
 - `GET/POST /api/authorization/groups`
 - `PUT /api/authorization/groups/{id}`
 - `PUT /api/authorization/groups/{id}/modules`
+- `PUT /api/authorization/groups/{id}/permissions`
+- `GET /api/authorization/permissions`
 - `GET/POST /api/authorization/modules`
 - `PUT /api/authorization/modules/{id}`
 - `GET /api/authorization/users`
@@ -135,7 +159,9 @@ Desativação é feita pelo campo `Ativo`; não há exclusão física para não 
 |---|---|---|---|---|
 | `GET /api/authorization/users` | 200 | 403 | 403 | 403 |
 | `GET /api/dashboard/logistica` | 200 | 200 | 403 | 403 |
-| `GET /api/veiculos`, `/api/rotas`, `/api/manutencoes`, `/api/abastecimentos` | 200 | 200 | 403 | 403 |
+| `GET /api/veiculos` | 200 | 200 | 403 | 200 |
+| `POST/PUT /api/veiculos` | Permitido | Permitido | 403 | 403 |
+| `GET /api/rotas`, `/api/manutencoes`, `/api/abastecimentos` | 200 | 200 | 403 | 403 |
 | `GET /api/viagens` | 200, todas | 200, todas | 403 | 200, próprias |
 | `GET /api/movimentacoes/viagens` | 200 | 403 | 200 | 403 |
 | `GET /api/movimentacoes`, `/api/dividas`, `/api/categorias`, `/api/formas-pagamento` | 200 | 403 | 200 | 403 |
@@ -162,4 +188,4 @@ dotnet ef database update `
   --startup-project ".\src\Aplicativo.Api\Aplicativo.Api.csproj"
 ```
 
-Em banco vazio, o resultado é de quatro grupos, dez módulos, vinte vínculos, sete categorias e quatro formas de pagamento. A migration insere os cadastros padrão ausentes e aplica a matriz a grupos criados durante o provisionamento. Os grupos preexistentes conservam seus vínculos, inclusive permissões revogadas. A reversão da migration de dados conserva os cadastros que já podem estar em uso.
+Em banco vazio, o resultado inclui quatro grupos, dez módulos, vinte vínculos de módulos, duas permissões de veículos, cinco vínculos de permissões, sete categorias e quatro formas de pagamento. A migration inicial insere os cadastros padrão ausentes e aplica a matriz a grupos criados durante o provisionamento. A migration `AddVehiclePermissions` atribui as novas permissões conforme os vínculos `FROTA` existentes e dá somente leitura ao grupo inicial de Motorista. Alterações posteriores nas permissões são editadas pela Administração.

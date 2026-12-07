@@ -23,6 +23,8 @@ public sealed class AuthorizationController(
             .AsNoTracking()
             .Include(x => x.GrupoUsuarioModulos)
                 .ThenInclude(x => x.Modulo)
+            .Include(x => x.GrupoUsuarioPermissoes)
+                .ThenInclude(x => x.Permissao)
             .OrderBy(x => x.Nome)
             .ToListAsync(cancellationToken);
 
@@ -61,6 +63,7 @@ public sealed class AuthorizationController(
         CancellationToken cancellationToken)
     {
         var group = await db.GruposUsuario.Include(x => x.GrupoUsuarioModulos).ThenInclude(x => x.Modulo)
+            .Include(x => x.GrupoUsuarioPermissoes).ThenInclude(x => x.Permissao)
             .SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
         if (group is null)
             return NotFound();
@@ -116,8 +119,39 @@ public sealed class AuthorizationController(
             .AsNoTracking()
             .Include(x => x.GrupoUsuarioModulos)
                 .ThenInclude(x => x.Modulo)
+            .Include(x => x.GrupoUsuarioPermissoes)
+                .ThenInclude(x => x.Permissao)
             .SingleAsync(x => x.Id == id, cancellationToken);
         return Ok(ToResponse(response));
+    }
+
+    [HttpGet("permissions")]
+    public async Task<ActionResult<IReadOnlyList<PermissionAdminResponse>>> Permissions(CancellationToken cancellationToken) =>
+        Ok(await db.Permissoes.AsNoTracking().OrderBy(x => x.Codigo)
+            .Select(x => new PermissionAdminResponse(x.Id, x.Codigo, x.Nome, x.Ativa))
+            .ToArrayAsync(cancellationToken));
+
+    [HttpPut("groups/{id:int}/permissions")]
+    public async Task<ActionResult<GroupDetailsResponse>> SetGroupPermissions(
+        int id, [FromBody] SetGroupPermissionsRequest request, CancellationToken cancellationToken)
+    {
+        var group = await db.GruposUsuario.Include(x => x.GrupoUsuarioPermissoes)
+            .SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
+        if (group is null) return NotFound();
+        var ids = request.PermissionIds.Distinct().ToArray();
+        if (await db.Permissoes.CountAsync(x => ids.Contains(x.Id), cancellationToken) != ids.Length)
+            return BadRequest(new { message = "Uma ou mais permissões não existem." });
+        var previous = group.GrupoUsuarioPermissoes.Select(x => x.PermissaoId).ToHashSet();
+        db.GruposUsuarioPermissoes.RemoveRange(group.GrupoUsuarioPermissoes.Where(x => !ids.Contains(x.PermissaoId)));
+        foreach (var permissionId in ids.Where(x => !previous.Contains(x)))
+            db.GruposUsuarioPermissoes.Add(new GrupoUsuarioPermissao { GrupoUsuarioId = id, PermissaoId = permissionId });
+        group.AtualizadoEmUtc = DateTime.UtcNow;
+        await db.SaveChangesAsync(cancellationToken);
+        var result = await db.GruposUsuario.AsNoTracking()
+            .Include(x => x.GrupoUsuarioModulos).ThenInclude(x => x.Modulo)
+            .Include(x => x.GrupoUsuarioPermissoes).ThenInclude(x => x.Permissao)
+            .SingleAsync(x => x.Id == id, cancellationToken);
+        return Ok(ToResponse(result));
     }
 
     [HttpGet("modules")]
@@ -278,5 +312,8 @@ public sealed class AuthorizationController(
             .Where(x => x.Modulo is not null)
             .Select(x => new ModuleAdminResponse(x.Modulo.Id, x.Modulo.Codigo, x.Modulo.Nome, x.Modulo.Descricao, x.Modulo.Ativo))
             .OrderBy(x => x.Code)
-            .ToArray());
+            .ToArray(),
+        group.GrupoUsuarioPermissoes.Where(x => x.Permissao is not null)
+            .Select(x => new PermissionAdminResponse(x.Permissao.Id, x.Permissao.Codigo, x.Permissao.Nome, x.Permissao.Ativa))
+            .OrderBy(x => x.Code).ToArray());
 }
