@@ -84,10 +84,25 @@ public partial class FleetPage
         return label;
     }
 
+    private string routeCity = "", routeOrder = "Menor distância";
+
     private void Routes()
     {
         Header("Rotas", () => OpenForm("route"));
-        foreach (var route in store.Data.Routes)
+        var list = new VerticalStackLayout { Spacing = 12 };
+        body.Add(CatalogSearch("Buscar cidade de origem ou destino", routeCity, value => { routeCity = value; PopulateRoutes(list); }));
+        body.Add(StatusFilter("Ordenar por", routeOrder, ["Menor distância", "Maior distância"],
+            value => { routeOrder = value; PopulateRoutes(list); }));
+        body.Add(list);
+        PopulateRoutes(list);
+    }
+
+    private void PopulateRoutes(VerticalStackLayout list)
+    {
+        list.Children.Clear();
+        var matches = store.Data.Routes.Where(r => MatchesSearch(r.Origin, routeCity) || MatchesSearch(r.Destination, routeCity));
+        var ordered = routeOrder == "Menor distância" ? matches.OrderBy(r => r.EstimatedKm) : matches.OrderByDescending(r => r.EstimatedKm);
+        foreach (var route in ordered.ThenBy(r => r.Origin).ThenBy(r => r.Destination))
         {
             var card = Stack(RouteHeading(route.Origin, route.Destination, 16, bold: true),
                 Text($"Distância estimada: {route.EstimatedKm.ToString("N2", Br)} km", 13, Muted));
@@ -96,9 +111,10 @@ public partial class FleetPage
                 AddSyncStatus(card, FleetStore.RoutePrefix + route.Id);
                 card.Add(Button("Editar rota", () => OpenForm("route", route), true));
             }
-            body.Add(Card(card));
+            list.Add(Card(card));
         }
-        if (store.Data.Routes.Count == 0) body.Add(Empty("Cadastre uma origem e um destino."));
+        if (list.Children.Count == 0)
+            list.Add(Empty(store.Data.Routes.Count == 0 ? "Cadastre uma origem e um destino." : "Nenhuma rota encontrada para essa cidade."));
     }
     private void Maintenances()
     {
@@ -222,7 +238,7 @@ public partial class FleetPage
             else
                 body.Add(Text("Nenhum custo vinculado às rotas do período.", 12, Muted));
             body.Add(Text("Rankings do período", 16, bold: true));
-            body.Add(Filters(["Rotas", "Veículos"], rankingChoice, value => { rankingChoice = value; Render(); }));
+            body.Add(StatusFilter("Classificar por", rankingChoice, ["Rotas", "Veículos"], value => { rankingChoice = value; Render(); }));
             if (rankingChoice == "Rotas")
             {
                 body.Add(Text("Top 3 rotas por lucro acumulado", 14, Muted));

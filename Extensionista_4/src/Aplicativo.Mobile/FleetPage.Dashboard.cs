@@ -79,7 +79,13 @@ public partial class FleetPage
         var records = store.Ledger.Where(x => x.ReferenceDate.Date >= periodStart && x.ReferenceDate.Date <= periodEnd).ToList();
         if (showLogistics) LogisticsStats(includeFinancials: true);
         body.Add(Text("Fluxo de caixa mensal", 18, bold: true));
-        body.Add(Filters(["3 meses", "6 meses", "1 ano", "2 anos", "Máximo"], chartMonths switch { 3 => "3 meses", 6 => "6 meses", 12 => "1 ano", 24 => "2 anos", _ => "Máximo" }, value => { chartMonths = value switch { "3 meses" => 3, "6 meses" => 6, "1 ano" => 12, "2 anos" => 24, _ => 0 }; Render(); }));
+        body.Add(StatusFilter("Intervalo do fluxo de caixa",
+            chartMonths switch { 3 => "3 meses", 6 => "6 meses", 12 => "1 ano", 24 => "2 anos", _ => "Máximo" },
+            ["3 meses", "6 meses", "1 ano", "2 anos", "Máximo"], value =>
+            {
+                chartMonths = value switch { "3 meses" => 3, "6 meses" => 6, "1 ano" => 12, "2 anos" => 24, _ => 0 };
+                Render();
+            }));
         var first = store.Ledger.Select(x => x.ReferenceDate).DefaultIfEmpty(periodEnd).Min();
         var monthCount = chartMonths == 0 ? Math.Max(1, (periodEnd.Year - first.Year) * 12 + periodEnd.Month - first.Month + 1) : chartMonths;
         var endMonth = new DateTime(periodEnd.Year, periodEnd.Month, 1);
@@ -121,7 +127,7 @@ public partial class FleetPage
     private string periodChoice = "Este mês";
     private void PeriodFilter()
     {
-        body.Add(Filters(["Este mês", "30 dias", "Ano atual", "Personalizado"], periodChoice, value =>
+        body.Add(StatusFilter("Período dos indicadores", periodChoice, ["Este mês", "30 dias", "Ano atual", "Personalizado"], value =>
         {
             periodChoice = value;
             if (value == "Personalizado") { Render(); return; }

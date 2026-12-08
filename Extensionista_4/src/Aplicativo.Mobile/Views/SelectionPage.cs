@@ -18,7 +18,12 @@ internal sealed class SelectionPage : ContentPage
             MaximumWidthRequest = 620,
             HorizontalOptions = LayoutOptions.Fill
         };
-        content.Add(Row(Text(title, 23, Ink, true), Button("Fechar", Cancel, true)));
+        var close = Button("", Cancel, true);
+        close.ImageSource = LucideIcon("\uE1B2");
+        close.WidthRequest = close.HeightRequest = 48;
+        close.Padding = 0;
+        SemanticProperties.SetDescription(close, "Fechar");
+        content.Add(Row(Text(title, 23, Ink, true), close));
         content.Add(Text(showSelection ? "Escolha uma opção" : "O que deseja fazer?", 13, Muted));
 
         for (var i = 0; i < options.Count; i++)

@@ -354,11 +354,15 @@ public partial class FleetPage : ContentPage
         body.Add(Row(heading, create));
     }
 
-    private View Filters(string[] options, string selected, Action<string> change)
+    private static bool MatchesSearch(string text, string searchText) =>
+        Br.CompareInfo.IndexOf(text, searchText.Trim(), System.Globalization.CompareOptions.IgnoreCase | System.Globalization.CompareOptions.IgnoreNonSpace) >= 0;
+
+    private static SearchBar CatalogSearch(string placeholder, string current, Action<string> change)
     {
-        var row = new HorizontalStackLayout { Spacing = 6 };
-        foreach (var option in options) row.Add(Button(option, () => change(option), option != selected));
-        return Card(new ScrollView { Orientation = ScrollOrientation.Horizontal, HorizontalScrollBarVisibility = ScrollBarVisibility.Never, Content = row }, padding: new Thickness(8));
+        var input = new SearchBar { Placeholder = placeholder, Text = current, FontSize = 14, BackgroundColor = Colors.White, TextColor = Ink, PlaceholderColor = Muted };
+        SemanticProperties.SetDescription(input, placeholder);
+        input.TextChanged += (_, e) => change(e.NewTextValue ?? "");
+        return input;
     }
 
     private View StatusFilter(string title, string selected, string[] options, Action<string> change,

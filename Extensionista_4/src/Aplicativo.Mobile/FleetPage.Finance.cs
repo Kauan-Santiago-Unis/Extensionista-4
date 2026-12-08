@@ -104,7 +104,7 @@ public partial class FleetPage
             if (!await ConfirmationPage.ShowAsync(this, "Confirmar pagamento", message, "Registrar pagamento"))
                 return;
         }
-        if (item.Source == "Manutenção" &&
+        else if (item.Source == "Manutenção" &&
             store.Data.Maintenances.FirstOrDefault(x => x.Id == item.Id) is { } maintenance)
         {
             if (!await ConfirmMaintenanceAsync(maintenance, payment: true)) return;
@@ -114,6 +114,15 @@ public partial class FleetPage
                 return;
             }
         }
+        else
+        {
+            var operation = item.Amount > 0 ? "recebimento" : "pagamento";
+            if (!await ConfirmationPage.ShowAsync(this, $"Confirmar {operation}",
+                $"Deseja registrar o {operation} de {Money(Math.Abs(item.Amount))} referente a “{item.Description}”?",
+                $"Registrar {operation}", note: $"O {operation} será registrado com a data de hoje."))
+                return;
+        }
+
         if (!FleetStore.IsApiMovement(item))
         {
             await Mutate("finance", data =>
@@ -141,10 +150,27 @@ public partial class FleetPage
         try { var path = Path.Combine(FileSystem.CacheDirectory, $"movimentacoes-{month:yyyy-MM}.csv"); await File.WriteAllTextAsync(path, FleetStore.Csv(rows), new UTF8Encoding(true)); await Share.Default.RequestAsync(new ShareFileRequest { Title = "Relatório financeiro", File = new ShareFile(path, "text/csv") }); }
         catch (Exception) { await DisplayAlertAsync("Exportação", "Não foi possível gerar ou compartilhar o arquivo.", "OK"); }
     }
+    private string categorySearch = "", categoryType = "Entrada e saída", categoryStatus = "Todos";
+
     private void Categories()
     {
         Header("Categorias financeiras", () => OpenForm("category"));
-        foreach (var c in store.Data.Categories)
+        var list = new VerticalStackLayout { Spacing = 12 };
+        body.Add(CatalogSearch("Buscar categoria pelo nome", categorySearch, value => { categorySearch = value; PopulateCategories(list); }));
+        body.Add(StatusFilter("Tipo de categoria", categoryType, ["Entrada e saída", "Entrada", "Saída"],
+            value => { categoryType = value; PopulateCategories(list); }));
+        body.Add(StatusFilter("Status da categoria", categoryStatus, ["Todos", "Ativo", "Inativo"],
+            value => { categoryStatus = value; PopulateCategories(list); }));
+        body.Add(list);
+        PopulateCategories(list);
+    }
+
+    private void PopulateCategories(VerticalStackLayout list)
+    {
+        list.Children.Clear();
+        foreach (var c in store.Data.Categories.Where(c => MatchesSearch(c.Title, categorySearch) &&
+            (categoryType == "Entrada e saída" || c.Type == categoryType) &&
+            (categoryStatus == "Todos" || c.Active == (categoryStatus == "Ativo"))))
         {
             var badges = new HorizontalStackLayout { Spacing = 6, Children = { Badge(c.Type), Badge(c.Active ? "Ativo" : "Inativo") } };
             var card = Stack(Row(Text(c.Title, 16, bold: true), badges),
@@ -160,10 +186,10 @@ public partial class FleetPage
                         await UpdateCatalogStatusAsync("category", () => store.SaveCategoryAsync(c with { Active = !c.Active }, create: false));
                 }));
             AddSyncStatus(card, FleetStore.CategoryPrefix + c.Id);
-            body.Add(Card(card));
+            list.Add(Card(card));
         }
-        if (store.Data.Categories.Count == 0)
-            body.Add(Empty("Nenhuma categoria no dispositivo."));
+        if (list.Children.Count == 0)
+            list.Add(Empty(store.Data.Categories.Count == 0 ? "Nenhuma categoria no dispositivo." : "Nenhuma categoria corresponde aos filtros."));
     }
 
     private void Payments()
