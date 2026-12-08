@@ -67,6 +67,7 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
 builder.Services.AddAuthorization();
 builder.Services.AddSingleton<IAuthorizationPolicyProvider, ModuleAuthorizationPolicyProvider>();
 builder.Services.AddScoped<IAuthorizationHandler, ModuleAuthorizationHandler>();
+builder.Services.AddScoped<IAuthorizationHandler, PermissionAuthorizationHandler>();
 builder.Services.AddSingleton<GoogleTokenService>();
 builder.Services.AddSingleton<JwtTokenService>();
 builder.Services.AddScoped<AuthorizationBootstrapService>();
@@ -74,6 +75,7 @@ builder.Services.AddScoped<UserAuthorizationService>();
 builder.Services.AddScoped<CategoriaService>();
 builder.Services.AddScoped<FormaPagamentoService>();
 builder.Services.AddScoped<MovimentacaoService>();
+builder.Services.AddScoped<ComprovanteService>();
 builder.Services.AddScoped<DividaService>();
 builder.Services.AddScoped<VeiculoService>();
 builder.Services.AddScoped<ManutencaoService>();

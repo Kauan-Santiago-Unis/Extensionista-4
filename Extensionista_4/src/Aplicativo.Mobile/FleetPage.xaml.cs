@@ -90,16 +90,19 @@ public partial class FleetPage : ContentPage
                 accountAccess = GetAccountAccess(confirmed);
                 role = confirmed.User.Group?.Name ?? string.Empty;
                 if (confirmed.User.Group != previous.User.Group ||
-                    !confirmed.User.EffectiveModules.SequenceEqual(previous.User.EffectiveModules))
+                    !confirmed.User.EffectiveModules.SequenceEqual(previous.User.EffectiveModules) ||
+                    !confirmed.User.EffectivePermissions.SequenceEqual(previous.User.EffectivePermissions))
                 {
                     Render();
                     _ = SynchronizeWorkspaceAsync();
                 }
                 if (showResult && confirmed.User.EffectiveStatus == "AguardandoAprovacao")
                     await DisplayAlertAsync("Aguardando aprovação", "Sua conta ainda aguarda a liberação de um administrador.", "OK");
+                else if (showResult && confirmed.User.AccessDenied)
+                    await DisplayAlertAsync("Pedido de acesso negado", "Sua solicitação continua negada. Entre em contato com a administração se precisar de ajuda.", "OK");
             }
         }
-        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException
+        catch (Exception ex) when (ex is HttpRequestException or System.Net.WebException or System.Net.Sockets.SocketException or OperationCanceledException or System.Text.Json.JsonException
             or IOException or SQLite.SQLiteException or InvalidOperationException or UnauthorizedAccessException)
         {
             System.Diagnostics.Debug.WriteLine("Validação da sessão indisponível: " + ex.GetType().Name);
@@ -180,6 +183,7 @@ public partial class FleetPage : ContentPage
         periodChoice = "Este mês";
         reportsExpanded = false;
         chartMonths = 6;
+        rankingChoice = "Rotas";
         body = new VerticalStackLayout();
         vehicleList = new VerticalStackLayout();
         if (account is not null)
@@ -195,35 +199,61 @@ public partial class FleetPage : ContentPage
     private Task ShowLocalStorageErrorAsync() =>
         DisplayAlertAsync("Banco local", "Não foi possível abrir os dados locais. Tente entrar novamente.", "Entendi");
 
-    private async Task SignInAsync()
+    private async Task SignInAsync(IProgress<string> progress)
     {
         if (signingIn) return;
         signingIn = true;
         try
         {
-            await EnterAccountAsync(await authService.SignInAsync());
+            var account = await authService.SignInAsync(progress: progress);
+            progress.Report("Carregando seus dados…");
+            await EnterAccountAsync(account);
         }
-        catch (OperationCanceledException)
-        { await DisplayAlertAsync("Login cancelado", "Você pode tentar novamente quando quiser.", "Entendi"); }
         catch (Exception ex) when (ex is IOException or SQLite.SQLiteException or UnauthorizedAccessException)
         {
             ReturnToLogin();
-            await ShowLocalStorageErrorAsync();
+            throw;
         }
-        catch (HttpRequestException ex)
-        { await DisplayAlertAsync("Falha no login", LoginErrorMessage(ex), "Entendi"); }
-        catch (Exception ex)
-        { await DisplayAlertAsync("Falha no login", LoginErrorMessage(ex), "Entendi"); }
         finally { signingIn = false; }
     }
 
-    private static string LoginErrorMessage(Exception exception)
+    private static string LoginFriendlyMessage(Exception exception)
     {
-        var messages = new List<string>();
-        for (Exception? current = exception; current is not null; current = current.InnerException)
-            messages.Add($"{current.GetType().Name}: {current.Message}");
+        var detail = exception.ToString();
+        if (detail.Contains("Account reauth failed", StringComparison.OrdinalIgnoreCase))
+            return "O Google não conseguiu confirmar sua conta neste aparelho. Verifique se ela está conectada aos serviços Google e tente novamente.";
+        if (exception is TaskCanceledException)
+            return "A conexão com o servidor demorou demais. Verifique sua internet e tente novamente.";
+        if (exception is OperationCanceledException || detail.Contains("GetCredentialCancellationException", StringComparison.OrdinalIgnoreCase))
+            return "A seleção da conta Google foi cancelada. Você pode tentar novamente.";
+        if (exception is IOException or SQLite.SQLiteException or UnauthorizedAccessException)
+            return "Não foi possível abrir os dados salvos neste aparelho. Tente novamente.";
+        if (exception is HttpRequestException)
+            return "Não foi possível conectar ao servidor. Verifique sua internet e tente novamente.";
+        if (detail.Contains("A API recusou o login (403)", StringComparison.Ordinal))
+            return "Sua conta não tem acesso ao LogTrack neste momento. Consulte um administrador.";
+        if (detail.Contains("A API recusou o login (401)", StringComparison.Ordinal))
+            return "Não foi possível validar sua conta. Tente entrar novamente.";
+        if (detail.Contains("A API recusou o login (5", StringComparison.Ordinal))
+            return "O servidor não conseguiu concluir o login agora. Tente novamente em instantes.";
+        return "Não foi possível concluir o login. Tente novamente. Se o problema continuar, copie os detalhes e envie ao suporte.";
+    }
 
-        return string.Join(Environment.NewLine + Environment.NewLine + "Causa interna: ", messages);
+    private async Task ShowLoginErrorAsync(Exception exception)
+    {
+        var copy = await DisplayAlertAsync("Não foi possível entrar",
+            LoginFriendlyMessage(exception) + "\n\nDeseja copiar os detalhes do erro?",
+            "Copiar detalhes", "Fechar");
+        if (!copy) return;
+        try
+        {
+            await Clipboard.Default.SetTextAsync(exception.ToString());
+            await DisplayAlertAsync("Detalhes copiados", "Envie o texto copiado para quem cuida do aplicativo.", "OK");
+        }
+        catch (Exception)
+        {
+            await DisplayAlertAsync("Não foi possível copiar", "Tente novamente ou faça uma captura desta tela.", "OK");
+        }
     }
 
     private async Task SignOutAsync()
@@ -254,21 +284,31 @@ public partial class FleetPage : ContentPage
         var subtitle = Text("Gestão inteligente de frotas", 14, Muted); subtitle.HorizontalTextAlignment = TextAlignment.Center;
         var illustration = new Image { Source = "fleet_illustration.png", HeightRequest = 190, Aspect = Aspect.AspectFit };
         var spinner = new ActivityIndicator { Color = Blue, HeightRequest = 24 };
-        var progress = Stack(spinner, Text("Entrando…", 14, Blue, true));
-        progress.HorizontalOptions = LayoutOptions.Center;
-        progress.IsVisible = false;
+        var progressMessage = Text("Confirmando sua conta Google…", 14, Blue, true);
+        progressMessage.HorizontalTextAlignment = TextAlignment.Center;
+        var progressView = Stack(spinner, progressMessage);
+        progressView.HorizontalOptions = LayoutOptions.Center;
+        progressView.IsVisible = false;
         Button googleButton = null!;
         googleButton = Button("Entrar com Google", async () =>
         {
             if (signingIn) return;
             googleButton.IsEnabled = false;
-            progress.IsVisible = spinner.IsRunning = true;
-            try { await SignInAsync(); }
-            finally { progress.IsVisible = spinner.IsRunning = false; googleButton.IsEnabled = true; }
+            progressMessage.Text = "Confirmando sua conta Google…";
+            progressView.IsVisible = spinner.IsRunning = true;
+            Exception? error = null;
+            try { await SignInAsync(new Progress<string>(message => progressMessage.Text = message)); }
+            catch (Exception ex) { error = ex; }
+            finally
+            {
+                progressView.IsVisible = spinner.IsRunning = false;
+                googleButton.IsEnabled = true;
+            }
+            if (error is not null) await ShowLoginErrorAsync(error);
         }, true);
         googleButton.ImageSource = "google_logo.png";
         googleButton.ContentLayout = new Microsoft.Maui.Controls.Button.ButtonContentLayout(Microsoft.Maui.Controls.Button.ButtonContentLayout.ImagePosition.Left, 10);
-        var login = Stack(mark, title, subtitle, Card(illustration, Color.FromArgb("#DCEFF8")), googleButton, progress);
+        var login = Stack(mark, title, subtitle, Card(illustration, Color.FromArgb("#DCEFF8")), googleButton, progressView);
         login.Spacing = 20; login.Padding = new Thickness(28, 40);
         login.MaximumWidthRequest = 440; login.HorizontalOptions = LayoutOptions.Fill; login.VerticalOptions = LayoutOptions.Center;
         Root.Add(new ScrollView { Content = login });
@@ -314,11 +354,31 @@ public partial class FleetPage : ContentPage
         body.Add(Row(heading, create));
     }
 
-    private View Filters(string[] options, string selected, Action<string> change)
+    private static bool MatchesSearch(string text, string searchText) =>
+        Br.CompareInfo.IndexOf(text, searchText.Trim(), System.Globalization.CompareOptions.IgnoreCase | System.Globalization.CompareOptions.IgnoreNonSpace) >= 0;
+
+    private static SearchBar CatalogSearch(string placeholder, string current, Action<string> change)
     {
-        var row = new HorizontalStackLayout { Spacing = 6 };
-        foreach (var option in options) row.Add(Button(option, () => change(option), option != selected));
-        return Card(new ScrollView { Orientation = ScrollOrientation.Horizontal, HorizontalScrollBarVisibility = ScrollBarVisibility.Never, Content = row }, padding: new Thickness(8));
+        var input = new SearchBar { Placeholder = placeholder, Text = current, FontSize = 14, BackgroundColor = Colors.White, TextColor = Ink, PlaceholderColor = Muted };
+        SemanticProperties.SetDescription(input, placeholder);
+        input.TextChanged += (_, e) => change(e.NewTextValue ?? "");
+        return input;
+    }
+
+    private View StatusFilter(string title, string selected, string[] options, Action<string> change,
+        string? automationId = null)
+    {
+        Button button = null!;
+        button = Button(selected + "  ▾", async () =>
+        {
+            var index = await SelectionPage.ShowAsync(this, title, options, Array.IndexOf(options, selected));
+            if (index is not int choice) return;
+            selected = options[choice];
+            button.Text = selected + "  ▾";
+            change(selected);
+        }, true);
+        button.AutomationId = automationId;
+        return Card(Stack(Text(title, 12, Muted), button), padding: new Thickness(12, 8));
     }
 
     private void Fleet()
@@ -333,24 +393,9 @@ public partial class FleetPage : ContentPage
         var input = new SearchBar { Placeholder = "Buscar placa ou modelo...", Text = search, FontSize = 14, BackgroundColor = Colors.White, TextColor = Ink, PlaceholderColor = Muted };
         input.TextChanged += (_, e) => { search = e.NewTextValue ?? ""; PopulateVehicles(); };
         body.Add(input);
-        var statusPicker = new Picker
-        {
-            AutomationId = "fleet-status-filter",
-            ItemsSource = new[] { "Todos", "Disponível", "Em viagem", "Em manutenção", "Inativo" },
-            SelectedItem = vehicleFilter,
-            TextColor = Ink,
-            FontSize = 14,
-            HorizontalOptions = LayoutOptions.Fill
-        };
-        statusPicker.SelectedIndexChanged += (_, _) =>
-        {
-            if (statusPicker.SelectedItem is string status)
-            {
-                vehicleFilter = status;
-                PopulateVehicles();
-            }
-        };
-        body.Add(Card(Stack(Text("Status do veículo", 12, Muted), statusPicker), padding: new Thickness(12, 8)));
+        body.Add(StatusFilter("Status do veículo", vehicleFilter,
+            ["Todos", "Disponível", "Em viagem", "Em manutenção", "Inativo"],
+            value => { vehicleFilter = value; PopulateVehicles(); }, "fleet-status-filter"));
         vehicleList = new VerticalStackLayout { Spacing = 12 }; body.Add(vehicleList); PopulateVehicles();
     }
 
@@ -372,7 +417,9 @@ public partial class FleetPage : ContentPage
             }
             vehicleList.Add(Card(card));
         }
-        if (vehicleList.Count == 0) vehicleList.Add(Empty("Tente outra busca ou cadastre um veículo pelo botão +."));
+        if (vehicleList.Count == 0) vehicleList.Add(Empty(Can("manageFleet")
+            ? "Tente outra busca ou cadastre um veículo pelo botão +."
+            : "Nenhum veículo corresponde aos filtros."));
     }
 
 

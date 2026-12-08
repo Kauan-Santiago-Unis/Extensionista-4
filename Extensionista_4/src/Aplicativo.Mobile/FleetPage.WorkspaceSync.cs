@@ -61,7 +61,8 @@ public partial class FleetPage
         var categories = Can("category");
         var payments = Can("payment");
         var debts = Can("finance");
-        var vehicles = Can("manageFleet");
+        var vehicles = Can("fleet");
+        var manageVehicles = Can("manageFleet");
         var maintenances = Can("maintenance");
         var routes = Can("route");
         var trips = Can("trips");
@@ -84,7 +85,7 @@ public partial class FleetPage
                 if (vehicles)
                 {
                     var vehicleSync = new VehicleSynchronizer(outbox, new VehicleApiClient(SendForAccountAsync));
-                    await vehicleSync.RunAsync(workspace, token);
+                    await vehicleSync.RunAsync(workspace, token, manageVehicles);
                 }
                 var catalogs = new CatalogSynchronizer(outbox, new CatalogApiClient(SendForAccountAsync));
                 await catalogs.RunAsync(workspace, categories, payments, token);
@@ -103,7 +104,7 @@ public partial class FleetPage
                     var sync = new TripSynchronizer(outbox, new TripApiClient(SendForAccountAsync));
                     await sync.RunAsync(workspace, token);
                 }
-                if (vehicles)
+                if (manageVehicles)
                 {
                     var sync = new FuelSynchronizer(outbox, new FuelApiClient(SendForAccountAsync));
                     await sync.RunAsync(workspace, token);
@@ -153,7 +154,7 @@ public partial class FleetPage
                 Render();
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-        catch (Exception ex) when (ex is IOException or SQLite.SQLiteException or HttpRequestException or OperationCanceledException)
+        catch (Exception ex) when (ex is IOException or SQLite.SQLiteException or HttpRequestException or WebException or System.Net.Sockets.SocketException or OperationCanceledException)
         {
             System.Diagnostics.Debug.WriteLine("Sincronização de cadastros indisponível: " + ex.GetType().Name);
         }
@@ -197,6 +198,28 @@ public partial class FleetPage
         var pending = syncPending.SingleOrDefault(x => x.Kind == kind);
         if (pending is not null)
             card.Add(Card(Stack(Text(prefix + "Sincronização pendente", 13, Color.FromArgb("#795316"), true),
-                Text(pending.LastError ?? "Salvo neste dispositivo. Aguardando envio.", 12, Ink)), Color.FromArgb("#FFF3D8")));
+                Text(pending.LastError ?? "Salvo neste dispositivo. Aguardando envio.", 12, Ink),
+                Button("Tentar sincronizar agora", async () => await RetrySyncOperationAsync(kind), true)),
+                Color.FromArgb("#FFF3D8")));
+    }
+
+    private async Task RetrySyncOperationAsync(string kind)
+    {
+        if (activeStore is not { IsDemo: false } workspace)
+            return;
+
+        await workspaceSyncGate.WaitAsync();
+        try
+        {
+            if (!ReferenceEquals(activeStore, workspace)) return;
+            var operation = (await database.PendingAsync(workspace.Scope)).SingleOrDefault(x => x.Kind == kind);
+            if (operation is null) return;
+            operation.NextAttemptUtc = DateTime.UtcNow;
+            operation.LastError = null;
+            await (await database.GetConnectionAsync()).UpdateAsync(operation);
+        }
+        finally { workspaceSyncGate.Release(); }
+
+        await SynchronizeWorkspaceAsync();
     }
 }

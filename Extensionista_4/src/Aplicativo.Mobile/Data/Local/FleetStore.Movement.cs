@@ -14,12 +14,14 @@ public partial class FleetStore
 {
     internal const string MovementPrefix = "finance:movement:";
     internal const string SettlementPrefix = "finance:settlement:";
+    internal const string ReceiptPrefix = "finance:receipt:";
     internal const string MovementSource = "Movimentação";
     internal const string MaintenanceMovementSource = "Saída de manutenção";
 
     internal static bool IsApiMovement(Transaction item) => item.Source is MovementSource or DebtInstallmentSource;
     internal static bool IsMovementKind(string kind) =>
-        kind.StartsWith(MovementPrefix, StringComparison.Ordinal) || kind.StartsWith(SettlementPrefix, StringComparison.Ordinal);
+        kind.StartsWith(MovementPrefix, StringComparison.Ordinal) || kind.StartsWith(SettlementPrefix, StringComparison.Ordinal) ||
+        kind.StartsWith(ReceiptPrefix, StringComparison.Ordinal);
     internal static string SettlementKey(Guid movement, Guid? debt, int? number) =>
         number.HasValue ? $"{SettlementPrefix}{debt:D}:{number}" : SettlementPrefix + movement;
 
@@ -63,6 +65,8 @@ public partial class FleetStore
             var previous = (await database.PendingAsync(scope)).SingleOrDefault(x => x.Kind == kind);
             var needsCreate = create || (previous is not null && JsonSerializer.Deserialize<MovementWrite>(previous.Payload)!.Create);
             var operations = new List<PendingSyncOperation> { FinanceOperation(kind, new MovementWrite(fields, date, needsCreate)) };
+            if (draft.ReceiptPath is { } receipt && receipt != current?.ReceiptPath)
+                operations.Add(FinanceOperation(ReceiptPrefix + draft.Id, receipt));
 
             var saved = draft with { Description = description, Source = MovementSource, Status = "Pendente", PaidAt = null };
             if (current?.PaidAt is { } existingPayment)
@@ -116,6 +120,53 @@ public partial class FleetStore
 
     internal Task<List<PendingSyncOperation>> PendingFinanceAsync() => database.PendingAsync(scope);
 
+    internal async Task QueueLegacyReceiptsAsync()
+    {
+        await gate.WaitAsync();
+        try
+        {
+            var pending = (await database.PendingAsync(scope)).Select(x => x.Kind).ToHashSet();
+            var uploads = Data.Transactions.Where(x => x.Source == MovementSource && x.ReceiptKey is null &&
+                x.ReceiptPath is { } path && File.Exists(path) &&
+                !pending.Contains(ReceiptPrefix + x.Id) &&
+                Path.GetFullPath(path).StartsWith(Path.GetFullPath(ReceiptDirectory) + Path.DirectorySeparatorChar,
+                    StringComparison.OrdinalIgnoreCase))
+                .Select(x => FinanceOperation(ReceiptPrefix + x.Id, x.ReceiptPath!)).ToArray();
+            if (uploads.Length == 0) return;
+            await SaveLocalSnapshotAsync(data => data.LocalOperations.AddRange(
+                uploads.Select(op => new LocalOperation(Guid.Parse(op.Id), op.Kind, op.CreatedAtUtc))), uploads);
+        }
+        finally { gate.Release(); }
+    }
+
+    internal async Task CacheReceiptAsync(Guid id, string path)
+    {
+        await gate.WaitAsync();
+        try
+        {
+            await SaveLocalSnapshotAsync(data =>
+            {
+                var index = data.Transactions.FindIndex(x => x.Id == id);
+                if (index >= 0) data.Transactions[index] = data.Transactions[index] with { ReceiptPath = path };
+            }, []);
+        }
+        finally { gate.Release(); }
+    }
+
+    internal async Task ConfirmReceiptAsync(Guid id, string key)
+    {
+        await gate.WaitAsync();
+        try
+        {
+            await SaveLocalSnapshotAsync(data =>
+            {
+                var index = data.Transactions.FindIndex(x => x.Id == id);
+                if (index >= 0) data.Transactions[index] = data.Transactions[index] with { ReceiptKey = key };
+            }, []);
+        }
+        finally { gate.Release(); }
+    }
+
     internal async Task ApplyMovementPageAsync(IReadOnlyList<MovimentacaoDto> items, CancellationToken token)
     {
         if (items.Count == 0) return;
@@ -137,6 +188,8 @@ public partial class FleetStore
                     if (previous is not null && previous.Source != source)
                         continue;
                     var movement = ProjectMovement(item, source, previous);
+                    if (pending.ContainsKey(ReceiptPrefix + item.Id) && previous is not null)
+                        movement = movement with { ReceiptPath = previous.ReceiptPath, ReceiptKey = previous.ReceiptKey };
                     if (!item.ManutencaoId.HasValue)
                         movement = OverlaySettlement(movement, pending, SettlementKey(item.Id, null, null));
                     if (exists) data.Transactions[index] = movement;
@@ -173,7 +226,10 @@ public partial class FleetStore
         PaidAt = item.DataLiquidacao?.ToDateTime(TimeOnly.MinValue),
         CreatedAt = previous?.CreatedAt ?? item.DataLancamento.ToDateTime(TimeOnly.MinValue),
         UpdatedAt = previous?.UpdatedAt,
-        ReceiptPath = previous?.ReceiptPath
+        ReceiptPath = previous?.ReceiptKey == item.ReceiptKey ||
+            (previous?.ReceiptKey is null && previous?.ReceiptPath is not null && item.ReceiptKey is not null)
+            ? previous?.ReceiptPath : null,
+        ReceiptKey = item.ReceiptKey
     };
 
     private static Transaction OverlaySettlement(Transaction item, IReadOnlyDictionary<string, PendingSyncOperation> pending, string key) =>

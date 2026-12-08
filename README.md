@@ -10,6 +10,7 @@ O LogTrack centraliza a operação da frota e o controle financeiro.
 - Controle de receitas, despesas, dívidas, categorias e formas de pagamento.
 - Indicadores de consumo, rentabilidade, custo por quilômetro e custo acumulado por rota.
 - Operação offline com sincronização ao recuperar a conexão.
+- Comprovantes PDF ou imagem, mantidos offline e enviados a um container privado do Azure Blob Storage após a reconexão.
 
 ## Fluxos disponíveis
 
@@ -18,7 +19,7 @@ O LogTrack centraliza a operação da frota e o controle financeiro.
 | Administrador | Aprova usuários, atribui grupos e configura módulos. |
 | Gestor de Frota | Gerencia a frota e consulta indicadores de viagens, rankings e a rota de maior custo. Seu perfil padrão mantém o caixa bloqueado na API. |
 | Financeiro | Consulta o caixa, acompanha as despesas de manutenção e vincula fretes ou despesas a viagens. A lista de viagens já sincronizada fica disponível offline. |
-| Operador/Motorista | Abre e encerra as próprias viagens, registra o hodômetro e sincroniza as operações na reconexão. |
+| Operador/Motorista | Abre e encerra as próprias viagens, registra o hodômetro, consulta veículos sem poder cadastrá-los ou editá-los e sincroniza as operações na reconexão. |
 
 A API cria **uma saída de caixa por manutenção** e liquida essa mesma saída quando o pagamento é registrado. Reenvios usam o vínculo persistido para evitar duplicatas. Lançamentos manuais exigem categoria e forma de pagamento.
 
@@ -29,6 +30,7 @@ A API cria **uma saída de caixa por manutenção** e liquida essa mesma saída 
 - **Contratos compartilhados:** projeto `Aplicativo.Core`.
 - **Banco central:** Microsoft SQL Server, acessado pela API com Entity Framework Core e migrations.
 - **Banco local:** SQLite no aplicativo MAUI, usando `sqlite-net-pcl`.
+- **Arquivos:** Azure Blob Storage privado para comprovantes financeiros.
 - **Autenticação:** Google OAuth 2.0/OpenID Connect e JWT próprio do LogTrack.
 - **Documentação da API:** OpenAPI com Scalar.
 - **Versionamento:** Git e GitHub.
@@ -43,6 +45,7 @@ Extensionista_4/
 ├── README.md
 └── Extensionista_4/
     ├── Extensionista_4.slnx
+    ├── scripts/dados-de-teste.sql
     └── src/
         ├── Aplicativo.Api/
         ├── Aplicativo.Core/
@@ -57,11 +60,11 @@ O Core não deve referenciar ASP.NET Core, Entity Framework Core, SQL Server, .N
 
 ### Aplicativo.Api
 
-Contém controllers, services, handlers, validação do Google, JWT, OpenAPI/Scalar, DbContext, mappings, repositories e migrations do SQL Server.
+Contém controllers, services, validação do Google, JWT, OpenAPI/Scalar, DbContext, mappings e migrations do SQL Server. A API recebe e entrega comprovantes do container privado usando a identidade gerenciada da VM.
 
 ### Aplicativo.Mobile
 
-Contém as telas, ViewModels, chamadas HTTP, autenticação, SecureStorage, armazenamento local SQLite e sincronização offline-first.
+Contém as telas, chamadas HTTP, autenticação, SecureStorage, armazenamento local SQLite e sincronização offline-first.
 
 ## Arquitetura de autenticação
 
@@ -80,6 +83,8 @@ SecureStorage do dispositivo
 O Google confirma a identidade. A API é responsável por autorização, perfis e permissões do LogTrack.
 
 O modelo de autorização persistido é composto por `Usuario`, `GrupoUsuario`, `Modulo` e `GrupoUsuarioModulo`. `StatusUsuario` representa somente a situação cadastral (`AguardandoAprovacao`, `Ativo` ou `Inativo`); ele não representa grupo ou permissão.
+
+As ações de veículos usam permissões específicas (`VEICULOS_LER` e `VEICULOS_GERENCIAR`) vinculadas ao grupo, separadas dos módulos de navegação. A API exige a permissão adequada em cada endpoint; a Administração permite editar os vínculos por grupo.
 
 ### Android
 
@@ -120,6 +125,7 @@ O Mobile lê e grava os dados de negócio no SQLite. As operações feitas offli
 - Cada conta tem seus próprios dados locais. Os dados de demonstração ficam no dispositivo e são excluídos da sincronização.
 - O Financeiro sincroniza o seletor de viagens por `GET /api/movimentacoes/viagens`. O app envia o ID da viagem junto com o lançamento quando a conexão retorna.
 - O Gestor de Frota recebe os indicadores por `GET /api/dashboard/logistica`. O app guarda os relatórios por conta e período para consulta offline. A API calcula a rota de maior custo somando despesas e abastecimentos vinculados às viagens concluídas no período.
+- Comprovantes de movimentações manuais ficam primeiro no diretório local da conta; a outbox envia PDFs e imagens após a movimentação ser confirmada. A API grava blobs em `pdf/{id}/` ou `imagens/{id}/` e permite baixar o arquivo autenticado em outro aparelho. Consulte [Comprovantes no Azure](Extensionista_4/COMPROVANTES.md).
 - O JWT e a sessão ficam no `SecureStorage`.
 
 ### SQLite local
@@ -155,6 +161,8 @@ Modelos exclusivos do SQLite devem permanecer no Mobile, e não no `Aplicativo.C
 ## Configuração local da API
 
 Configure a conexão com o SQL Server e os demais valores sensíveis em User Secrets para desenvolvimento. Na hospedagem, configure `ConnectionStrings__DefaultConnection` e `Jwt__Key` no ambiente da API. A aplicação exige uma conexão explícita e o Mobile usa apenas a URL da API.
+
+Para comprovantes, `BlobStorage:AccountName` e `BlobStorage:ContainerName` identificam a conta e o container privados. São valores públicos de configuração; o acesso usa a identidade gerenciada da VM, sem chave de Storage no servidor ou no APK. Veja [COMPROVANTES.md](Extensionista_4/COMPROVANTES.md) antes de publicar a API.
 
 Execute os comandos na pasta `Extensionista_4` que contém o arquivo `Extensionista_4.slnx`.
 
@@ -199,7 +207,13 @@ dotnet ef database update `
   --startup-project ".\src\Aplicativo.Api\Aplicativo.Api.csproj"
 ```
 
-Para executar em outro ambiente, use a conexão e a configuração desse ambiente. Repetir o comando na mesma versão mantém os dados e as permissões. Os scripts SQL da pasta `scripts` são auxiliares para operações manuais.
+Para executar em outro ambiente, use a conexão e a configuração desse ambiente. Repetir o comando na mesma versão mantém os dados e as permissões.
+
+### Dados para testar o aplicativo
+
+Após aplicar as migrations, selecione um banco de testes no SSMS e execute [dados-de-teste.sql](Extensionista_4/scripts/dados-de-teste.sql). O script cria usuários fictícios, veículos, rotas, viagens, abastecimentos, manutenções, categorias, formas de pagamento, movimentações e parcelas. Uma segunda execução preserva os dados existentes.
+
+Entre com uma conta Google real autorizada para testar o login. Para testar comprovantes, anexe um arquivo pelo aplicativo e sincronize, pois a chave no banco precisa corresponder ao arquivo enviado à API. O script informa os vínculos e as datas utilizados na carga.
 
 Em banco novo, entre com o e-mail Google configurado em `Bootstrap:AdminEmail` para ativar o primeiro administrador. As demais contas devem entrar uma vez e aguardar aprovação e atribuição de grupo no app ou pela API administrativa. Consulte a [matriz de permissões e o roteiro de validação](Extensionista_4/AUTHORIZATION.md#matriz-de-permissões).
 
@@ -208,8 +222,8 @@ O endpoint `GET /api/auth/me` retorna o status atual, o grupo atual e os módulo
 ## Executando no Visual Studio
 
 1. Abra [Extensionista_4.slnx](Extensionista_4/Extensionista_4.slnx).
-2. Selecione `FullStack - Android` para testar no emulador Android ou `FullStack - Windows` para testar no Windows. Os dois perfis iniciam a API com IIS Express.
-3. No Android, use o AVD `Medium Phone API 36.0 SSD` ou outro emulador instalado. O app usa `10.0.2.2` para chegar à API no computador host. O teste em um aparelho físico requer um APK assinado e um endereço HTTPS acessível pelo aparelho.
+2. Selecione `FullStack - Android` para testar no emulador Android ou `FullStack - Windows` para testar no Windows. Os perfis podem iniciar a API local com IIS Express, mas o Android está configurado para acessar `https://logtrackapi.duckdns.org`.
+3. No Android, use o AVD `Medium Phone API 36.0 SSD` ou outro emulador instalado. Para testar código novo da API, publique-o no servidor ou altere conscientemente a URL do Mobile para um ambiente de testes acessível pelo dispositivo.
 4. No Windows, use o destino `Windows Machine`.
 
 Com o IIS Express, a documentação Scalar fica disponível em:
@@ -230,10 +244,11 @@ https://localhost:7240/scalar/v1
 2. No perfil Financeiro, sincronize o catálogo de viagens. Desligue a rede, registre um frete com viagem, categoria e forma de pagamento e confira o status de sincronização. Religue a rede e confirme que a API recebeu um único lançamento com o vínculo correto.
 3. No perfil Gestor de Frota, consulte um período com viagens concluídas. Confira o valor da rota de maior custo no dashboard e confirme que a API retorna `403` em `GET /api/movimentacoes` para esse perfil.
 4. Registre e pague uma manutenção. Confira no Financeiro que a mesma saída passou de pendente para liquidada. Repita a sincronização e confirme que a saída continua única.
+5. Anexe um PDF e uma imagem a movimentações manuais distintas, primeiro offline. Após a reconexão, confirme que cada arquivo está no prefixo correspondente do container, que a API permite o download ao Financeiro e o nega ao Gestor de Frota. Repita o envio para verificar a chave estável.
 
 ## Testes automatizados
 
-Execute na raiz do repositório. A suíte `Aplicativo.DemoChecks` tem 103 verificações locais, incluindo SQLite, reenvio da fila, seletor offline, permissões e indicadores por período.
+Execute na raiz do repositório. A suíte `Aplicativo.DemoChecks` verifica SQLite, fila de comprovantes, formatação de placas, seletor offline, permissões e indicadores por período.
 
 ```powershell
 dotnet run --project ".\Extensionista_4\tests\Aplicativo.DemoChecks\Aplicativo.DemoChecks.csproj"
@@ -243,11 +258,15 @@ dotnet run --project ".\Extensionista_4\tests\Aplicativo.DemoChecks\Aplicativo.D
 
 - **API:** migrations verificadas em bancos de teste e permissões dos quatro perfis conferidas via HTTPS. A validação do login Google na API usou uma conta real com os perfis atribuídos temporariamente.
 - **Android:** frete offline com viagem vinculada, sincronização sem duplicata e dashboard do Gestor com caixa bloqueado verificados no emulador, com sessões de teste e SQL Server isolado.
-- **Próxima homologação:** instalar um APK assinado em um Android físico, validar o login Google no aparelho e repetir os fluxos do Financeiro e do Gestor. iOS e Mac Catalyst ainda precisam de configuração OAuth para teste.
+- **Android físico:** o APK assinado foi instalado no S24+ e o login Google real funcionou. O uso geral foi conferido no aparelho. O fluxo de comprovantes foi validado em seguida com a API e o APK atualizados, conforme [COMPROVANTES.md](Extensionista_4/COMPROVANTES.md).
+- **iOS e Mac Catalyst:** ainda precisam de configuração OAuth e teste nessas plataformas.
 
 ## Documentos relacionados
 
 - [Regras de arquitetura para agentes e desenvolvedores](AGENTS.md)
 - [Documentação da autenticação](Extensionista_4/AUTHENTICATION.md)
 - [Documentação da autorização e RBAC](Extensionista_4/AUTHORIZATION.md)
+- [Comprovantes e configuração do Azure Blob](Extensionista_4/COMPROVANTES.md)
+- [Dados de teste SQL](Extensionista_4/scripts/dados-de-teste.sql)
+- [Arquivos da marca](Extensionista_4/branding/README.md)
 - [Solução Visual Studio](Extensionista_4/Extensionista_4.slnx)

@@ -16,7 +16,7 @@ public sealed class MovimentacaoService(LogTrackDbContext db)
     private static readonly Expression<Func<Movimentacao, MovimentacaoDto>> Projetar = x => new(
         x.Id, x.Descricao, x.Tipo, x.Valor, x.Status, x.DataLancamento, x.DataVencimento,
         x.DataLiquidacao, x.CategoriaId, x.FormaPagamentoId, x.ViagemId, x.DividaId, x.NumeroParcela,
-        x.ManutencaoId);
+        x.ManutencaoId, x.ChaveComprovante);
     internal static readonly Func<Movimentacao, MovimentacaoDto> ParaDto = Projetar.Compile();
 
     public async Task<IReadOnlyList<MovimentacaoDto>> ListarAsync(

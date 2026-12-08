@@ -2,6 +2,7 @@ using System.Text;
 using Aplicativo.Core.Common.Validation;
 using Aplicativo.Core.Models;
 using Aplicativo.Mobile.Data.Local;
+using Aplicativo.Mobile.Views;
 using static Aplicativo.Mobile.Views.Ui;
 namespace Aplicativo.Mobile;
 
@@ -11,13 +12,13 @@ public partial class FleetPage
     {
         Header("Financeiro", Can("finance") ? async () =>
         {
-            var action = await DisplayActionSheetAsync("Financeiro", "Cancelar", null,
-                "Nova movimentação", "Nova dívida parcelada", "Consultar parcelamentos");
+            var actions = new[] { "Nova movimentação", "Nova dívida parcelada", "Consultar parcelamentos" };
+            var action = await SelectionPage.ShowAsync(this, "Financeiro", actions, -1, showSelection: false);
             switch (action)
             {
-                case "Nova movimentação": OpenForm("transaction"); break;
-                case "Nova dívida parcelada": OpenForm("debt"); break;
-                case "Consultar parcelamentos": Go(10); break;
+                case 0: OpenForm("transaction"); break;
+                case 1: OpenForm("debt"); break;
+                case 2: Go(10); break;
             }
         } : null);
         if (!Can("finance"))
@@ -53,27 +54,75 @@ public partial class FleetPage
             {
                 AddSyncStatus(content, FleetStore.MovementPrefix + x.Id);
                 AddSyncStatus(content, FleetStore.SettlementKey(x.Id, x.DebtId, store.InstallmentNumber(x)));
+                AddSyncStatus(content, FleetStore.ReceiptPrefix + x.Id, "Comprovante: ");
             }
             else if (!store.IsDemo && x.Source == "Manual")
                 content.Add(Text("Somente neste dispositivo", 12, Muted));
-            if (x.ReceiptPath is not null) content.Add(Button("Ver comprovante", async () => { try { await Launcher.Default.OpenAsync(new OpenFileRequest("Comprovante", new ReadOnlyFile(x.ReceiptPath))); } catch (Exception) { await DisplayAlertAsync("Comprovante", "Não foi possível abrir a imagem local.", "OK"); } }, true));
+            if (x.ReceiptPath is not null || x.ReceiptKey is not null)
+                content.Add(Button("Ver comprovante", async () => await OpenReceiptAsync(x), true));
             body.Add(Card(content));
         }
         if (records.Count == 0) body.Add(Empty("Sem movimentações neste mês."));
     }
 
+    private async Task OpenReceiptAsync(Transaction item)
+    {
+        try
+        {
+            var path = item.ReceiptPath;
+            if (path is null || !File.Exists(path))
+            {
+                if (item.ReceiptKey is null || session is null)
+                    throw new IOException("Arquivo local indisponível. Aguarde a sincronização.");
+                var account = session;
+                var api = new Aplicativo.Mobile.Services.Api.MovementApiClient(
+                    (request, token) => authService.SendApiAsync(request, account.AccessToken, token));
+                var (bytes, extension) = await api.DownloadReceiptAsync(item.Id, CancellationToken.None);
+                if (bytes is null || extension is null)
+                    throw new IOException("Não foi possível baixar o comprovante. Confira a conexão.");
+                Directory.CreateDirectory(store.ReceiptDirectory);
+                path = Path.Combine(store.ReceiptDirectory, item.Id.ToString("D") + extension);
+                await File.WriteAllBytesAsync(path, bytes);
+                await store.CacheReceiptAsync(item.Id, path);
+            }
+            await Launcher.Default.OpenAsync(new OpenFileRequest("Comprovante", new ReadOnlyFile(path)));
+        }
+        catch (Exception ex) when (ex is IOException or HttpRequestException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            await DisplayAlertAsync("Comprovante", ex.Message, "OK");
+        }
+    }
+
     private async Task SettleAsync(Transaction item)
     {
-        if (item.Source == FleetStore.DebtInstallmentSource &&
-            !await DisplayAlertAsync("Confirmar pagamento",
-                $"Registrar hoje o pagamento da parcela {store.InstallmentNumber(item)} de {Money(Math.Abs(item.Amount))}?\n{item.Description}",
-                "Registrar pagamento", "Cancelar"))
-            return;
-        if (item.Source == "Manutenção" && store.Data.Maintenances.Any(x => x.Id == item.Id && x.VehicleId.HasValue))
+        if (item.Source == FleetStore.DebtInstallmentSource)
         {
-            await PayMaintenanceAsync(item.Id);
-            return;
+            var description = store.Data.Debts.FirstOrDefault(x => x.Id == item.DebtId)?.Description
+                ?? System.Text.RegularExpressions.Regex.Replace(item.Description, @"\s*\(\d+/\d+\)$", "");
+            var message = $"Deseja registrar o pagamento da parcela {store.InstallmentNumber(item)} de " +
+                $"{Money(Math.Abs(item.Amount))} do {description.Trim().TrimEnd('.', '?')}?";
+            if (!await ConfirmationPage.ShowAsync(this, "Confirmar pagamento", message, "Registrar pagamento"))
+                return;
         }
+        else if (item.Source == "Manutenção" &&
+            store.Data.Maintenances.FirstOrDefault(x => x.Id == item.Id) is { } maintenance)
+        {
+            if (!await ConfirmMaintenanceAsync(maintenance, payment: true)) return;
+            if (maintenance.VehicleId.HasValue)
+            {
+                await PayMaintenanceAsync(item.Id);
+                return;
+            }
+        }
+        else
+        {
+            var operation = item.Amount > 0 ? "recebimento" : "pagamento";
+            if (!await ConfirmationPage.ShowAsync(this, $"Confirmar {operation}",
+                $"Deseja registrar o {operation} de {Money(Math.Abs(item.Amount))} referente a “{item.Description}”?",
+                $"Registrar {operation}", note: $"O {operation} será registrado com a data de hoje."))
+                return;
+        }
+
         if (!FleetStore.IsApiMovement(item))
         {
             await Mutate("finance", data =>
@@ -101,10 +150,27 @@ public partial class FleetPage
         try { var path = Path.Combine(FileSystem.CacheDirectory, $"movimentacoes-{month:yyyy-MM}.csv"); await File.WriteAllTextAsync(path, FleetStore.Csv(rows), new UTF8Encoding(true)); await Share.Default.RequestAsync(new ShareFileRequest { Title = "Relatório financeiro", File = new ShareFile(path, "text/csv") }); }
         catch (Exception) { await DisplayAlertAsync("Exportação", "Não foi possível gerar ou compartilhar o arquivo.", "OK"); }
     }
+    private string categorySearch = "", categoryType = "Entrada e saída", categoryStatus = "Todos";
+
     private void Categories()
     {
         Header("Categorias financeiras", () => OpenForm("category"));
-        foreach (var c in store.Data.Categories)
+        var list = new VerticalStackLayout { Spacing = 12 };
+        body.Add(CatalogSearch("Buscar categoria pelo nome", categorySearch, value => { categorySearch = value; PopulateCategories(list); }));
+        body.Add(StatusFilter("Tipo de categoria", categoryType, ["Entrada e saída", "Entrada", "Saída"],
+            value => { categoryType = value; PopulateCategories(list); }));
+        body.Add(StatusFilter("Status da categoria", categoryStatus, ["Todos", "Ativo", "Inativo"],
+            value => { categoryStatus = value; PopulateCategories(list); }));
+        body.Add(list);
+        PopulateCategories(list);
+    }
+
+    private void PopulateCategories(VerticalStackLayout list)
+    {
+        list.Children.Clear();
+        foreach (var c in store.Data.Categories.Where(c => MatchesSearch(c.Title, categorySearch) &&
+            (categoryType == "Entrada e saída" || c.Type == categoryType) &&
+            (categoryStatus == "Todos" || c.Active == (categoryStatus == "Ativo"))))
         {
             var badges = new HorizontalStackLayout { Spacing = 6, Children = { Badge(c.Type), Badge(c.Active ? "Ativo" : "Inativo") } };
             var card = Stack(Row(Text(c.Title, 16, bold: true), badges),
@@ -120,10 +186,10 @@ public partial class FleetPage
                         await UpdateCatalogStatusAsync("category", () => store.SaveCategoryAsync(c with { Active = !c.Active }, create: false));
                 }));
             AddSyncStatus(card, FleetStore.CategoryPrefix + c.Id);
-            body.Add(Card(card));
+            list.Add(Card(card));
         }
-        if (store.Data.Categories.Count == 0)
-            body.Add(Empty("Nenhuma categoria no dispositivo."));
+        if (list.Children.Count == 0)
+            list.Add(Empty(store.Data.Categories.Count == 0 ? "Nenhuma categoria no dispositivo." : "Nenhuma categoria corresponde aos filtros."));
     }
 
     private void Payments()

@@ -13,10 +13,14 @@ internal sealed class MovementSynchronizer(OutboxProcessor outbox, Api.MovementA
         if (store.IsDemo)
             return;
 
+        await store.QueueLegacyReceiptsAsync();
+
         await outbox.DrainAsync(store.Scope, SendMovementAsync,
             op => op.Kind.StartsWith(FleetStore.MovementPrefix, StringComparison.Ordinal), token);
         await outbox.DrainAsync(store.Scope, SendSettlementAsync,
             op => op.Kind.StartsWith(FleetStore.SettlementPrefix, StringComparison.Ordinal), token);
+        await outbox.DrainAsync(store.Scope, SendReceiptAsync,
+            op => op.Kind.StartsWith(FleetStore.ReceiptPrefix, StringComparison.Ordinal), token);
 
         try
         {
@@ -75,6 +79,28 @@ internal sealed class MovementSynchronizer(OutboxProcessor outbox, Api.MovementA
                 (!change.Number.HasValue || saved.DividaId == change.DebtId)) ||
                 Failed(operation, status == 409 ? "A baixa já consta no servidor com outra data." : Error(status));
         }
+
+        async Task<bool> SendReceiptAsync(PendingSyncOperation operation, CancellationToken ct)
+        {
+            var id = Guid.Parse(operation.Kind[FleetStore.ReceiptPrefix.Length..]);
+            var pending = await store.PendingFinanceAsync();
+            if (pending.Any(x => x.Kind == FleetStore.MovementPrefix + id))
+                return Failed(operation, "Aguardando sincronização do lançamento.");
+            var path = JsonSerializer.Deserialize<string>(operation.Payload);
+            if (string.IsNullOrWhiteSpace(path) || !Path.GetFullPath(path).StartsWith(
+                    Path.GetFullPath(store.ReceiptDirectory) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
+                !File.Exists(path))
+                return Failed(operation, "O arquivo local do comprovante não está disponível.");
+            var (key, status) = await api.UploadReceiptAsync(id, path, ct);
+            if (status == 200 && key is not null &&
+                (key.StartsWith($"pdf/{id:D}/", StringComparison.Ordinal) ||
+                 key.StartsWith($"imagens/{id:D}/", StringComparison.Ordinal)))
+            {
+                await store.ConfirmReceiptAsync(id, key);
+                return true;
+            }
+            return Failed(operation, Error(status));
+        }
     }
 
     private static bool Matches(MovimentacaoDto item, SalvarMovimentacaoCommand fields) =>
@@ -94,6 +120,7 @@ internal sealed class MovementSynchronizer(OutboxProcessor outbox, Api.MovementA
         401 or 403 => "A conta não tem acesso à API neste momento.",
         404 => "Lançamento não encontrado no servidor.",
         409 => "O lançamento conflita com o registro do servidor.",
-        _ => "Sem confirmação do servidor"
+        500 => "Falha no servidor ao sincronizar (HTTP 500).",
+        _ => $"Sem confirmação do servidor (HTTP {status})."
     };
 }

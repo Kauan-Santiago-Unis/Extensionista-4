@@ -38,6 +38,7 @@ public sealed record Transaction(string Description, string Category, decimal Am
     public int? InstallmentNumber { get; init; }
     public Guid? PaymentMethodId { get; init; }
     public string? ReceiptPath { get; init; }
+    public string? ReceiptKey { get; init; }
     public string Source { get; init; } = "Manual";
     public DateTime ReferenceDate => Status == "Pendente" ? DueDate ?? Date : PaidAt ?? Date;
 }

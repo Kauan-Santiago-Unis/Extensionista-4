@@ -49,6 +49,30 @@ internal static class Ui
         return button;
     }
 
+    public static View DateButton(DatePicker picker, string label)
+    {
+        var button = Button("", () => picker.IsOpen = true, true);
+        button.SetBinding(VisualElement.IsEnabledProperty, new Binding(nameof(DatePicker.IsEnabled), source: picker));
+        void Update() => button.Text = (picker.Date ?? DateTime.Today)
+            .ToString("dd/MM/yyyy", System.Globalization.CultureInfo.GetCultureInfo("pt-BR")) + "  ▾";
+        picker.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(DatePicker.Date)) Update();
+        };
+        Update();
+        SemanticProperties.SetDescription(button, label);
+        picker.Opacity = 0;
+        picker.WidthRequest = picker.HeightRequest = 1;
+        picker.HorizontalOptions = LayoutOptions.Start;
+        picker.VerticalOptions = LayoutOptions.Start;
+        picker.InputTransparent = true;
+        AutomationProperties.SetIsInAccessibleTree(picker, false);
+        var field = new Grid();
+        field.Add(picker);
+        field.Add(button);
+        return field;
+    }
+
     public static FontImageSource LucideIcon(string glyph) => new() { FontFamily = "Lucide", Glyph = glyph, Color = Blue, Size = 20 };
 
     public static View BackHeading(View title, Action back)

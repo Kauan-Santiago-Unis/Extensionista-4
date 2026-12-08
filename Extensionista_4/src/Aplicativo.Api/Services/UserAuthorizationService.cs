@@ -67,6 +67,9 @@ public sealed class UserAuthorizationService(
             .Include(x => x.GrupoUsuario!)
                 .ThenInclude(x => x.GrupoUsuarioModulos)
                     .ThenInclude(x => x.Modulo)
+            .Include(x => x.GrupoUsuario!)
+                .ThenInclude(x => x.GrupoUsuarioPermissoes)
+                    .ThenInclude(x => x.Permissao)
             .SingleOrDefaultAsync(x => x.Id == id, cancellationToken);
 
     public IQueryable<Usuario> QueryUsers() =>

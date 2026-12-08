@@ -44,10 +44,12 @@ public sealed class GoogleAuthService
     private const string SessionKey = "app_session";
     private readonly HttpClient _httpClient = CreateHttpClient();
 
-    public async Task<AppSession> SignInAsync(CancellationToken cancellationToken = default)
+    public async Task<AppSession> SignInAsync(CancellationToken cancellationToken = default, IProgress<string>? progress = null)
     {
         EnsureConfigured();
+        progress?.Report("Confirmando sua conta Google…");
         var googleToken = await GetGoogleIdTokenAsync(cancellationToken);
+        progress?.Report("Validando seu acesso no servidor…");
         using var apiRequest = new HttpRequestMessage(HttpMethod.Post, "api/auth/google")
         {
             Content = JsonContent.Create(new { idToken = googleToken.IdToken, nonce = googleToken.Nonce })
@@ -57,6 +59,7 @@ public sealed class GoogleAuthService
         if (!apiResponse.IsSuccessStatusCode)
             throw new InvalidOperationException($"A API recusou o login ({(int)apiResponse.StatusCode}): {body}");
         var session = JsonSerializer.Deserialize<AppSession>(body) ?? throw new InvalidOperationException("Resposta de login inválida.");
+        progress?.Report("Salvando sua sessão…");
         await SecureStorage.Default.SetAsync(SessionKey, JsonSerializer.Serialize(session));
         return session;
     }
@@ -298,10 +301,14 @@ public sealed record AppUser(
     [property: JsonPropertyName("picture")] string Picture,
     [property: JsonPropertyName("status")] string? Status,
     [property: JsonPropertyName("group")] AppGroup? Group,
-    [property: JsonPropertyName("modules")] AppModule[]? Modules)
+    [property: JsonPropertyName("modules")] AppModule[]? Modules,
+    [property: JsonPropertyName("accessDenied")] bool AccessDenied = false,
+    [property: JsonPropertyName("permissions")] AppPermission[]? Permissions = null)
 {
-    public string EffectiveStatus => Status ?? "AguardandoAprovacao";
+    public string EffectiveStatus => AccessDenied ? "AcessoNegado" : Status ?? "AguardandoAprovacao";
     public IReadOnlyList<AppModule> EffectiveModules => Modules ?? [];
+    public IReadOnlyList<AppPermission> EffectivePermissions => Permissions ?? [];
 }
 public sealed record AppGroup([property: JsonPropertyName("id")] int Id, [property: JsonPropertyName("name")] string Name);
 public sealed record AppModule([property: JsonPropertyName("code")] string Code, [property: JsonPropertyName("name")] string Name);
+public sealed record AppPermission([property: JsonPropertyName("code")] string Code, [property: JsonPropertyName("name")] string Name);

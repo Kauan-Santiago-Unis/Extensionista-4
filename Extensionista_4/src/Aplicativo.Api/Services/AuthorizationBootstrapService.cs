@@ -18,6 +18,7 @@ public sealed class AuthorizationBootstrapService(
         var configuredEmail = _options.AdminEmail.Trim();
         if (string.IsNullOrWhiteSpace(configuredEmail) ||
             !string.Equals(user.Email, configuredEmail, StringComparison.OrdinalIgnoreCase) ||
+            user.AcessoNegado ||
             user.Status != StatusUsuario.AguardandoAprovacao ||
             user.GrupoUsuarioId is not null)
             return;

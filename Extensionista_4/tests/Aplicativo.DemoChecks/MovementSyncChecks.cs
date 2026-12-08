@@ -29,10 +29,14 @@ internal static class MovementSyncChecks
         var provisional = Installments(account, debt.Id).First();
         await account.QueueSettlementAsync(provisional, date);
         await account.QueueSettlementAsync(provisional, date);
+        Directory.CreateDirectory(account.ReceiptDirectory);
+        var receiptPath = Path.Combine(account.ReceiptDirectory, "fixture.png");
+        await File.WriteAllBytesAsync(receiptPath, Convert.FromBase64String(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/e6cAAAAASUVORK5CYII="));
         var movement = new Transaction($"Lançamento sem duplicação {user:N}", category.Title, -25m, today)
         {
             CategoryId = category.Id, PaymentMethodId = payment.Id, DebtId = debt.Id, PaidAt = today,
-            ReceiptPath = Path.Combine(account.ReceiptDirectory, "fixture.png")
+            ReceiptPath = receiptPath
         };
         await account.SaveMovementAsync(movement, create: true);
 
@@ -45,10 +49,12 @@ internal static class MovementSyncChecks
         account = FleetStore.ForAccount(database, user);
         await account.LoadAsync();
         var queued = (await account.PendingFinanceAsync()).Where(x => FleetStore.IsMovementKind(x.Kind)).ToArray();
-        check(queued.Length == 3 && queued.All(x => !x.Payload.Contains("fixture.png", StringComparison.Ordinal)) &&
+        check(queued.Length == 4 && queued.Count(x => x.Kind == FleetStore.ReceiptPrefix + movement.Id) == 1 &&
+            queued.Where(x => x.Kind != FleetStore.ReceiptPrefix + movement.Id)
+                .All(x => !x.Payload.Contains("fixture.png", StringComparison.Ordinal)) &&
             Installments(account, debt.Id).First().PaidAt == today &&
             account.Data.Transactions.Single(x => x.Id == movement.Id).PaidAt == today,
-            "Offline writes and one settlement per target survive reopening SQLite without uploading receipts");
+            "Offline movement, settlement and receipt upload survive reopening SQLite");
 
         var attempted = 0;
         var offline = new MovementApiClient((request, _) =>
@@ -57,7 +63,7 @@ internal static class MovementSyncChecks
             throw new HttpRequestException("Offline");
         });
         await new MovementSynchronizer(new OutboxProcessor(database), offline).RunAsync(account, CancellationToken.None);
-        check(attempted == 0 && (await account.PendingFinanceAsync()).Count(x => FleetStore.IsMovementKind(x.Kind)) == 3,
+        check(attempted == 0 && (await account.PendingFinanceAsync()).Count(x => FleetStore.IsMovementKind(x.Kind)) == 4,
             "Queued movements and settlements wait for their unsynchronized debt and catalog");
 
         var maintenance = new Maintenance("ABC-1234", "Revisão", today, 40m, "Pendente");
@@ -116,7 +122,7 @@ internal static class MovementSyncChecks
         var remoteInstallments = (await debtApi.GetAsync(debt.Id, token))!.Parcelas;
         check(creationLost && settlementLost && remoteInstallments.Count == 3 &&
             remoteInstallments.Count(x => x.Status == StatusLiquidacao.Liquidado) == 1 &&
-            (await account.PendingFinanceAsync()).Count(x => FleetStore.IsMovementKind(x.Kind)) == 3,
+            (await account.PendingFinanceAsync()).Count(x => FleetStore.IsMovementKind(x.Kind)) == 4,
             "A lost acknowledgement leaves both writes queued even though one movement and one installment settlement reached SQL Server");
 
         account = FleetStore.ForAccount(new LocalDatabase(database.DatabasePath), user);

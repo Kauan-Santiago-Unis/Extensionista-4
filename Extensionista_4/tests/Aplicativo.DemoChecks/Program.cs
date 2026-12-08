@@ -3,9 +3,16 @@ using Aplicativo.Mobile.Services.Sync;
 using System.Text.Json;
 using Aplicativo.Core.Models;
 using Aplicativo.Mobile.Services;
+using Aplicativo.Core.Common.Validation;
 
 int checks = 0;
 void Check(bool condition, string name) { if (!condition) throw new Exception(name); checks++; Console.WriteLine("PASS: " + name); }
+Check(ValidacaoVeiculo.FormatarPlacaParcial("ab") == "AB" &&
+    ValidacaoVeiculo.FormatarPlacaParcial("abc1d23") == "ABC-1D23" &&
+    ValidacaoVeiculo.FormatarPlacaParcial("abc-1234") == "ABC-1234" &&
+    ValidacaoVeiculo.FormatarPlacaParcial("ab c-1d2345") == "ABC-1D23" &&
+    ValidacaoVeiculo.NormalizarPlaca(ValidacaoVeiculo.FormatarPlacaParcial("abc1d23")) == "ABC-1D23",
+    "Plate typing formats legacy and Mercosul patterns without changing validation");
 async Task Reject(Func<Task> action, string name) { try { await action(); } catch (ArgumentException) { Check(true, name); return; } throw new Exception("Expected rejection: " + name); }
 var store = new DemoStore(); await store.LoadAsync();
 Check(store.Data.Vehicles.Count == 4, "Initial fleet");

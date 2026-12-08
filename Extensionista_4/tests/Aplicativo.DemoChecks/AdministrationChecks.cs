@@ -8,12 +8,15 @@ internal static class AdministrationChecks
 {
     public static async Task RunAsync(Action<bool, string> check)
     {
-        var admin = new AccountAccess("Ativo", ["ADMINISTRACAO", "DASHBOARD", "FINANCEIRO", "FROTA", "VIAGENS"]);
-        var fleet = new AccountAccess("Ativo", ["DASHBOARD", "FROTA", "ROTAS", "MANUTENCAO", "VIAGENS"]);
+        var admin = new AccountAccess("Ativo", ["ADMINISTRACAO", "DASHBOARD", "FINANCEIRO", "FROTA", "VIAGENS"],
+            ["VEICULOS_LER", "VEICULOS_GERENCIAR"]);
+        var fleet = new AccountAccess("Ativo", ["DASHBOARD", "FROTA", "ROTAS", "MANUTENCAO", "VIAGENS"],
+            ["VEICULOS_LER", "VEICULOS_GERENCIAR"]);
         var finance = new AccountAccess("Ativo", ["DASHBOARD", "FINANCEIRO", "CATEGORIAS_FINANCEIRAS", "FORMAS_PAGAMENTO"]);
-        var driver = new AccountAccess("Ativo", ["viagens"]);
+        var driver = new AccountAccess("Ativo", ["viagens"], ["VEICULOS_LER"]);
         var pending = new AccountAccess("AguardandoAprovacao", ["ADMINISTRACAO", "FINANCEIRO", "VIAGENS"]);
         var inactive = new AccountAccess("Inativo", ["ADMINISTRACAO", "VIAGENS"]);
+        var denied = new AccountAccess("AcessoNegado", ["ADMINISTRACAO", "VIAGENS"]);
         check(admin.Can("admin") && admin.Can("logisticsDashboard") && admin.StartTab == 0 && admin.CanOpenTab(1) && admin.CanOpenTab(4) && admin.CanOpenTab(6),
             "Administrator navigation follows the granted modules");
         check(fleet.StartTab == 0 && fleet.Can("logisticsDashboard") && fleet.CanOpenTab(1) && fleet.CanOpenTab(6) &&
@@ -23,9 +26,10 @@ internal static class AdministrationChecks
             !finance.CanOpenTab(1) && !finance.CanOpenTab(6) && !finance.Can("admin"),
             "Finance navigation excludes fleet, trips and administration");
         check(driver.StartTab == 6 && !driver.Can("logisticsDashboard") && driver.CanOpenTab(6) && !driver.CanOpenTab(0) && !driver.CanOpenTab(4) &&
-            !driver.CanOpenTab(1) && !driver.Can("admin"), "Driver opens directly in trips without dashboard or finance");
-        check(!pending.CanOpenTab(6) && !pending.Can("admin") && !inactive.Can("admin"),
-            "Pending and inactive users cannot open active modules even with cached grants");
+            driver.CanOpenTab(1) && !driver.Can("manageFleet") && !driver.Can("admin"),
+            "Driver opens in trips and can only read vehicles");
+        check(!pending.CanOpenTab(6) && !pending.Can("admin") && !inactive.Can("admin") && !denied.Can("admin"),
+            "Pending, inactive and denied users cannot open active modules even with cached grants");
 
         if (Environment.GetEnvironmentVariable("LOGTRACK_ADMIN_TEST_URL") is not { } url)
             return;
@@ -51,7 +55,7 @@ internal static class AdministrationChecks
             ("api/authorization/groups", false, false, false),
             ("api/authorization/modules", false, false, false),
             ("api/dashboard/logistica", true, false, false),
-            ("api/veiculos", true, false, false),
+            ("api/veiculos", true, false, true),
             ("api/rotas", true, false, false),
             ("api/manutencoes", true, false, false),
             ("api/abastecimentos", true, false, false),
@@ -73,6 +77,11 @@ internal static class AdministrationChecks
             ]), $"Permission matrix for {row.Path}: {string.Join(", ", statuses)}");
         }
 
+        using var createVehicle = await driverHttp.PostAsJsonAsync("api/veiculos", new { }, token);
+        using var editVehicle = await driverHttp.PutAsJsonAsync($"api/veiculos/{Guid.NewGuid():D}", new { }, token);
+        check(createVehicle.StatusCode == HttpStatusCode.Forbidden && editVehicle.StatusCode == HttpStatusCode.Forbidden,
+            "Driver can read vehicles but cannot create or edit them");
+
         var module = await api.SaveModuleAsync(null, new(" admin_test ", "Teste de módulo", null), token);
         var editedModule = await api.SaveModuleAsync(module.Id, new(module.Code, "Teste de módulo editado", "Descrição", false), token);
         check(module.Code == "ADMIN_TEST" && !editedModule.Active && editedModule.Name == "Teste de módulo editado" &&
@@ -80,6 +89,10 @@ internal static class AdministrationChecks
 
         var trips = (await api.ModulesAsync(token)).Single(x => x.Code == "VIAGENS");
         var group = await api.SaveGroupAsync(null, new("Equipe teste", null), token);
+        var vehicleRead = (await api.PermissionsAsync(token)).Single(x => x.Code == "VEICULOS_LER");
+        var permissions = await api.SaveGroupPermissionsAsync(group.Id, new([vehicleRead.Id]), token);
+        check(permissions.Permissions?.Select(x => x.Code).SequenceEqual(["VEICULOS_LER"]) == true,
+            "Administrator can assign a read-only vehicle permission to a group");
         await api.SaveGroupModulesAsync(group.Id, new([trips.Id, module.Id]), token);
         await api.SaveGroupModulesAsync(group.Id, new([trips.Id, module.Id]), token);
         var renamed = await api.SaveGroupAsync(group.Id, new("Equipe teste editada", "Descrição", true), token);
@@ -102,6 +115,20 @@ internal static class AdministrationChecks
         await api.SaveAccessAsync(pendingId, new("Inativo", group.Id), token);
         check(await GetStatus(pendingHttp, "api/auth/me") == HttpStatusCode.Forbidden,
             "User deactivation blocks session refresh");
+
+        var rejected = await api.DenyAccessAsync(pendingId, token);
+        profile = await pendingHttp.GetFromJsonAsync<Profile>("api/auth/me", token);
+        check(rejected is { AccessDenied: true, Status: "AguardandoAprovacao", Group: null } &&
+            profile is { AccessDenied: true, Modules.Count: 0 } &&
+            await GetStatus(pendingHttp, "api/viagens") == HttpStatusCode.Forbidden,
+            "Denied access removes grants from an existing session and exposes the denial to the app");
+
+        var reopened = await api.ReopenAccessAsync(pendingId, token);
+        profile = await pendingHttp.GetFromJsonAsync<Profile>("api/auth/me", token);
+        check(reopened is { AccessDenied: false, Status: "AguardandoAprovacao", Group: null } &&
+            profile is { AccessDenied: false, Status: "AguardandoAprovacao" } &&
+            await GetStatus(pendingHttp, "api/viagens") == HttpStatusCode.Forbidden,
+            "Reopened access returns to approval without restoring module grants");
     }
 
     private static HttpClient Client(Uri uri, string tokenVariable)
@@ -120,6 +147,6 @@ internal static class AdministrationChecks
 
     private static HttpStatusCode Expected(bool allowed) => allowed ? HttpStatusCode.OK : HttpStatusCode.Forbidden;
 
-    private sealed record Profile(string Status, IReadOnlyList<Module> Modules);
+    private sealed record Profile(string Status, IReadOnlyList<Module> Modules, bool AccessDenied);
     private sealed record Module(string Code);
 }
