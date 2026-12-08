@@ -45,6 +45,7 @@ Extensionista_4/
 ├── README.md
 └── Extensionista_4/
     ├── Extensionista_4.slnx
+    ├── scripts/dados-de-teste.sql
     └── src/
         ├── Aplicativo.Api/
         ├── Aplicativo.Core/
@@ -206,7 +207,13 @@ dotnet ef database update `
   --startup-project ".\src\Aplicativo.Api\Aplicativo.Api.csproj"
 ```
 
-Para executar em outro ambiente, use a conexão e a configuração desse ambiente. Repetir o comando na mesma versão mantém os dados e as permissões. Os scripts SQL da pasta `scripts` são auxiliares para operações manuais.
+Para executar em outro ambiente, use a conexão e a configuração desse ambiente. Repetir o comando na mesma versão mantém os dados e as permissões.
+
+### Dados para testar o aplicativo
+
+Após aplicar as migrations, selecione um banco de testes no SSMS e execute [dados-de-teste.sql](Extensionista_4/scripts/dados-de-teste.sql). O script cria usuários fictícios, veículos, rotas, viagens, abastecimentos, manutenções, categorias, formas de pagamento, movimentações e parcelas. Uma segunda execução preserva os dados existentes.
+
+Entre com uma conta Google real autorizada para testar o login. Para testar comprovantes, anexe um arquivo pelo aplicativo e sincronize, pois a chave no banco precisa corresponder ao arquivo enviado à API. O script informa os vínculos e as datas utilizados na carga.
 
 Em banco novo, entre com o e-mail Google configurado em `Bootstrap:AdminEmail` para ativar o primeiro administrador. As demais contas devem entrar uma vez e aguardar aprovação e atribuição de grupo no app ou pela API administrativa. Consulte a [matriz de permissões e o roteiro de validação](Extensionista_4/AUTHORIZATION.md#matriz-de-permissões).
 
@@ -241,7 +248,7 @@ https://localhost:7240/scalar/v1
 
 ## Testes automatizados
 
-Execute na raiz do repositório. A suíte `Aplicativo.DemoChecks` tem 106 verificações locais, incluindo SQLite, fila de comprovantes, formatação de placas, seletor offline, permissões e indicadores por período.
+Execute na raiz do repositório. A suíte `Aplicativo.DemoChecks` verifica SQLite, fila de comprovantes, formatação de placas, seletor offline, permissões e indicadores por período.
 
 ```powershell
 dotnet run --project ".\Extensionista_4\tests\Aplicativo.DemoChecks\Aplicativo.DemoChecks.csproj"
@@ -251,7 +258,7 @@ dotnet run --project ".\Extensionista_4\tests\Aplicativo.DemoChecks\Aplicativo.D
 
 - **API:** migrations verificadas em bancos de teste e permissões dos quatro perfis conferidas via HTTPS. A validação do login Google na API usou uma conta real com os perfis atribuídos temporariamente.
 - **Android:** frete offline com viagem vinculada, sincronização sem duplicata e dashboard do Gestor com caixa bloqueado verificados no emulador, com sessões de teste e SQL Server isolado.
-- **Android físico:** o APK assinado foi instalado no S24+ e o login Google real funcionou. O uso geral foi conferido no aparelho. O fluxo novo de comprovantes ainda precisa de homologação ponta a ponta após publicar a API e gerar outro APK.
+- **Android físico:** o APK assinado foi instalado no S24+ e o login Google real funcionou. O uso geral foi conferido no aparelho. O fluxo de comprovantes foi validado em seguida com a API e o APK atualizados, conforme [COMPROVANTES.md](Extensionista_4/COMPROVANTES.md).
 - **iOS e Mac Catalyst:** ainda precisam de configuração OAuth e teste nessas plataformas.
 
 ## Documentos relacionados
@@ -260,4 +267,6 @@ dotnet run --project ".\Extensionista_4\tests\Aplicativo.DemoChecks\Aplicativo.D
 - [Documentação da autenticação](Extensionista_4/AUTHENTICATION.md)
 - [Documentação da autorização e RBAC](Extensionista_4/AUTHORIZATION.md)
 - [Comprovantes e configuração do Azure Blob](Extensionista_4/COMPROVANTES.md)
+- [Dados de teste SQL](Extensionista_4/scripts/dados-de-teste.sql)
+- [Arquivos da marca](Extensionista_4/branding/README.md)
 - [Solução Visual Studio](Extensionista_4/Extensionista_4.slnx)

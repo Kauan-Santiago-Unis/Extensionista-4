@@ -4,6 +4,9 @@
     <File Path="../README.md" />
     <File Path="../.gitignore" />
     <File Path="AUTHORIZATION.md" />
+    <File Path="AUTHENTICATION.md" />
+    <File Path="COMPROVANTES.md" />
+    <File Path="branding/README.md" />
   </Folder>
   <Project Path="src/Aplicativo.Api/Aplicativo.Api.csproj" />
   <Project Path="src/Aplicativo.Core/Aplicativo.Core.csproj" />
